@@ -84,7 +84,10 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
    rosto desenhado por código e transição entre humores, tela Cuidar
    (comer/banho/brincar/estudar/saúde/dormir com barrinhas de
    necessidade), memória persistida do bichinho (NVS na placa) e
-   minijogos Pega a Jabuticaba e Continhas. Convive com os 12
+   minijogos Pega a Jabuticaba e Continhas e cenas próprias de
+   Comer (cardápio variado com torta, bocada animada e som de nhac),
+   Banho (escovinha, espuma onde esfrega, bolhas que estouram e
+   enxágue), Saúde e Dormir. Convive com os 12
    fidgets anti-celular e o módulo de som. Detalhe e limites em
    `custom/README.md`.
 

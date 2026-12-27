@@ -30,6 +30,7 @@ static const jq_snd_params_t k_params[JQ_SND_COUNT] = {
     /* BUZZ   */ { 120, 0.70f, 0.20f, 12.0f, 1200.0f, 6500.0f },
     /* NOTE   */ { 900, 0.80f, 1.20f, 90.0f, 1500.0f, 6500.0f },
     /* WIN    */ { 140, 0.72f, 0.80f, 14.0f, 1000.0f, 6000.0f },
+    /* NHAC   */ { 260, 0.78f, 1.50f, 22.0f,  300.0f, 2400.0f },
 };
 
 int jq_fidget_sound_duration_ms(jq_fidget_sound_t snd)
@@ -229,6 +230,19 @@ int jq_fidget_sound_render(jq_fidget_sound_t snd, float strength,
               + ((t_ms >= 75.0f)
                      ? 0.30f * band * decay(t_ms - 75.0f, 1.2f) : 0.0f);
             break;
+        case JQ_SND_NHAC: {
+            /* Bocada: dois "nhac" macios — ruido grave de mastigada
+             * (banda baixa) + baquezinho de boca fechando. */
+            float t2 = t_ms - 130.0f;
+            v = 0.85f * band * decay(t_ms, 34.0f)
+              + 0.55f * sinf(JQ_TWO_PI * safe_freq(190.0f, sr)
+                             * t_ms / 1000.0f) * decay(t_ms, 26.0f);
+            if (t2 >= 0.0f)
+                v += 0.80f * band * decay(t2, 30.0f)
+                   + 0.50f * sinf(JQ_TWO_PI * safe_freq(160.0f, sr)
+                                  * t2 / 1000.0f) * decay(t2, 24.0f);
+            break;
+        }
         default:
             v = 0.0f;
             break;

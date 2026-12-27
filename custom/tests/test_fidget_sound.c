@@ -20,7 +20,8 @@ static int16_t buf_a[BUF_MAX];
 static int16_t buf_b[BUF_MAX];
 
 static const char *const k_names[JQ_SND_COUNT] = {
-    "TEC", "ZIP", "POP", "BOUNCE", "CLICK", "BUZZ", "NOTE", "WIN"
+    "TEC", "ZIP", "POP", "BOUNCE", "CLICK", "BUZZ", "NOTE", "WIN",
+    "NHAC"
 };
 
 static int peak_of(const int16_t *s, int n)
@@ -79,6 +80,9 @@ int main(void)
     CHECK(counts[JQ_SND_BUZZ] < counts[JQ_SND_NOTE], "BUZZ < NOTE");
     CHECK(jq_fidget_sound_duration_ms(JQ_SND_TEC) <= 20, "TEC curto (~12ms)");
     CHECK(jq_fidget_sound_duration_ms(JQ_SND_NOTE) >= 500, "NOTE longo (~900ms)");
+    CHECK(jq_fidget_sound_duration_ms(JQ_SND_NHAC) >= 150 &&
+          jq_fidget_sound_duration_ms(JQ_SND_NHAC) <= 400,
+          "NHAC mastigada curta (~260ms)");
     CHECK(jq_fidget_sound_duration_ms(JQ_SND_NONE) == 0, "NONE sem duracao");
 
     /* BOUNCE: forca maior = pico maior; forca 0 = padrao audivel. */

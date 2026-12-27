@@ -545,3 +545,50 @@ rastinho no refresh parcial do simulador (artefato do SDK, também
 visível nos prints de referência); som dos minijogos ainda não ligado
 (eventos existem no núcleo); toque contínuo e IMU seguem só provados
 no simulador.
+
+## Cenas próprias de cuidado (27/12/2026, pedido do Ti)
+
+Comer, Banho, Saúde e Dormir ganharam tela cheia própria, no mesmo
+estilo 8-bit do pomar (antes aconteciam na tela Cuidar com
+texto/partículas; Brincar/Estudar já tinham os minijogos):
+
+- **Comer** — cozinha de fundo (azulejo, janela, armário, prateleira
+  com potinhos, fogão com panela soltando vapor, geladeira) e
+  **cardápio variado** (pedido do Ti): torta (fatia com recheio e
+  cereja), tigela de jabuticabas, bolo de cenoura com cobertura,
+  melancia, sanduíche e coxinha em rodízio sem repetir seguido
+  (1ª entrada da sessão é a torta). Cada toque é uma **bocada** com
+  efeito de comer: cabeça abaixa pra comida, boca abre e mastiga
+  nhac-nhac, bochecha estufa, migalhinhas voam, a comida ganha
+  entalhe de mordida e sai som de nhac (`JQ_SND_NHAC`, dois nhacs
+  macios sintetizados, pelo mesmo hook dos fidgets). Na 4ª bocada
+  aplica `JQ_EV_FEED`, salva e mostra “NHAC NHAC”; toque seguinte
+  volta pra Cuidar. Override `JQ_SIM_FOOD=torta|jabuticaba|bolo|
+  melancia|sanduiche|coxinha` (padrão da captura: torta no meio da
+  bocada). Screenshots: `sim-comer-<comida>` (+ `-redonda`).
+- **Banho** — banheiro de fundo (azulejo, espelho, janela fosca,
+  toalha pendurada, chuveiro pingando, pia, piso quadriculado) e
+  banheirinha com **escovinha seguindo o dedo** (cabo, cerdas e
+  espuminha nela): esfregar pinta montinhos de espuma onde a escova
+  passa, que ficam e vão cobrindo o Juquinha/banheira. Bolhas
+  nascem da espuma, sobem balançando e **estouram com ploc**
+  (anelzinho) no topo ou ao tocar nelas (com som de pop). Completar
+  aplica `JQ_EV_BATH`, salva, faz **enxágue** rápido de chuveirinho
+  derretendo a espuma e mostra “CHEIROSO” brilhando.
+- **Saúde** — frasco de remédio e colher; tocar aplica
+  `JQ_EV_MEDICINE` uma vez, cara de “ECA REMEDIO”, cruzinhas de
+  melhora subindo, salva.
+- **Dormir** — quartinho escuro, caminha com cobertor, Zzz subindo
+  e barrinha de energia; entrar apaga a luz (`sleeping`), tocar
+  acorda e volta pra Cuidar. Voltar pelo botão/swipe **mantém
+  dormindo** (só o toque na cena ou o botão Dormir acorda), e
+  dormindo as outras ações seguem bloqueadas.
+
+Lógica pura em `include/jq_care_scenes.h` (recompensa uma vez por
+entrada na cena, sem farm tocando repetido), teste em
+`tests/test_care_scenes.c`. Overrides:
+`JQ_SIM_PAGE=comer|banho|saude|dormir` (momento bonito da animação).
+Screenshots reais 466×466: `sim-cuidar-{comer,banho,saude,dormir}`
+(+ `-redonda`). Limites: som das cenas sintetizado e entregue no
+mesmo hook fraco dos fidgets (saída de verdade só com a placa);
+toque contínuo (esfregar) provado só no simulador.

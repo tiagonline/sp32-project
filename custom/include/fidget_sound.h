@@ -52,6 +52,7 @@ typedef enum {
     JQ_SND_BUZZ,     /* catraca rapida: trem de tecs a ~90Hz, ~120ms */
     JQ_SND_NOTE,     /* corda dedilhada na freq dada, ~900ms */
     JQ_SND_WIN,      /* labirinto: dois pops suaves ascendentes, ~140ms */
+    JQ_SND_NHAC,     /* bocada do Comer: dois nhacs macios, ~260ms */
     JQ_SND_COUNT
 } jq_fidget_sound_t;
 
