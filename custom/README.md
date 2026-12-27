@@ -506,3 +506,42 @@ seco ASMR). Faltam do catálogo: linhas com pontinhos, pontinhos
 que se juntam, círculos concêntricos, vidro rachando, molécula,
 engrenagem livre, mola, loading spinner, balõezinhos, flor,
 grade/slider, perninhas/criar por voz, timer.
+
+## Visual v4–v8: pomar em camadas, cuidar, memória e minijogos (27/12/2026)
+
+Série de 5 patches integrada sobre o estado atual (12 fidgets, som,
+zíper e bolinha pegada preservados):
+
+- **v4** — pomar em camadas com ambiente animado, calendário da
+  Agenda com data real (`include/jq_calendar.h`: dia da semana,
+  dias do mês, hoje circulado), botões dentro do círculo.
+- **v5/v6** — sprite chibi 8-bit (grade de pixels de arte), respiração
+  e corações; plaquinha sem coração.
+- **v7** — rosto desenhado por código com transição suave entre
+  humores (`include/jq_face.h`), tela **Cuidar** (botão coração na
+  Home): Comer, Banho, Brincar, Estudar, Saúde e Dormir, cada um com
+  barrinha da necessidade que cuida (fome, higiene, afeto, saber,
+  saúde, energia); decaimento das necessidades corrigido pra ticks
+  curtos de quadro. Dormindo, só o botão Dormir (acordar) responde.
+- **v8** — memória do bichinho (`include/jq_save.h`): necessidades
+  persistem e o tempo fora é cobrado com teto de 1 dia. Na placa é
+  NVS; no simulador, arquivo em `JQ_SIM_SAVE`. Minijogos
+  (`include/jq_games.h`): **Pega a Jabuticaba** (8 frutas caindo,
+  toque pra pegar) e **Continhas** (5 somas/subtrações, 3 opções);
+  terminar alimenta afeto/saber no núcleo.
+
+Ajustes da integração: overrides `JQ_SIM_PAGE=cuidar|brincar|estudar`
+(jogos com seed fixa pra screenshot), rótulos com contorno escuro e
+botões afastados da borda do círculo, rótulos da linha de baixo do
+menu de fidgets puxados pra dentro, clima carregando mesmo com
+`JQ_SIM_ENV` forçado. Testes novos: `test_calendar.c`, `test_care.c`,
+`test_games.c` — 7 suítes no total, todas verdes; simulador
+recompilado. Screenshots reais 466×466: `sim-v8-{home,cuidar,
+brincar,estudar,clima,agenda,menu}` (+ `-redonda`).
+
+Limites honestos: NVS e relógio real só provam na placa (no
+simulador é arquivo + relógio do host); a fruta do Brincar deixa um
+rastinho no refresh parcial do simulador (artefato do SDK, também
+visível nos prints de referência); som dos minijogos ainda não ligado
+(eventos existem no núcleo); toque contínuo e IMU seguem só provados
+no simulador.

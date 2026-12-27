@@ -55,7 +55,11 @@ typedef enum {
     JQ_EV_REPLY_START,   /* comecou a responder (TTS) */
     JQ_EV_REPLY_END,     /* terminou de responder */
     JQ_EV_SILLY,         /* usuario falou bobagem (sarcasmo) */
-    JQ_EV_LEFT_ALONE     /* ficou abandonado por muito tempo */
+    JQ_EV_LEFT_ALONE,    /* ficou abandonado por muito tempo */
+    JQ_EV_BATH,          /* banho */
+    JQ_EV_STUDY,         /* estudar junto */
+    JQ_EV_MEDICINE,      /* cuidar da saude */
+    JQ_EV_SLEEP          /* apaga/acende a luz pra dormir */
 } jq_event_t;
 
 /* Necessidades 0..100 (100 = satisfeito). */
@@ -64,6 +68,9 @@ typedef struct {
     int energy;    /* sono: cai acordado, sobe dormindo (AOD/noite) */
     int affection; /* carinho: cai sozinho, sobe com carinho/brincar */
     int mood;      /* humor geral -100..100 */
+    int hygiene;   /* limpeza */
+    int health;    /* saude: cai se ficar com fome ou sujo */
+    int study;     /* saber: sobe estudando, esquece devagar */
 } jq_needs_t;
 
 typedef struct {
@@ -74,6 +81,8 @@ typedef struct {
     uint32_t emotion_ms;   /* tempo restante da emocao transitoria */
     bool speaking;
     bool listening;
+    bool sleeping;
+    uint32_t decay_ms;     /* acumula os ticks curtos */
 } jq_state_t;
 
 /* Inicializa com necessidades cheias e humor neutro, tela Home. */

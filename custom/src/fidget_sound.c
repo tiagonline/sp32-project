@@ -6,7 +6,9 @@
 #include <math.h>
 #include <stddef.h>
 
+#ifndef JQ_PI /* cores sao concatenados no install_v3.sh */
 #define JQ_PI 3.14159265358979323846f
+#endif
 #define JQ_TWO_PI (2.0f * JQ_PI)
 
 typedef struct {

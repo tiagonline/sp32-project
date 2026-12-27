@@ -79,6 +79,14 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
    como firmware alternativo (um firmware por vez, troca regravando).
 8. **Casa/PC**: luzes Smart Life (travado em Tuya IoT + QR) e ponte
    segura pro PC — projetos à parte, depois.
+9. **Bichinho virtual (visual v4–v8, 27/12/2026)**: pomar em camadas
+   com ambiente animado, calendário com data real, sprite 8-bit com
+   rosto desenhado por código e transição entre humores, tela Cuidar
+   (comer/banho/brincar/estudar/saúde/dormir com barrinhas de
+   necessidade), memória persistida do bichinho (NVS na placa) e
+   minijogos Pega a Jabuticaba e Continhas. Convive com os 12
+   fidgets anti-celular e o módulo de som. Detalhe e limites em
+   `custom/README.md`.
 
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 

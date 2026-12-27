@@ -14,165 +14,155 @@ from PIL import Image, ImageDraw, ImageFilter
 import gen_art_v2 as v2
 from gen_art_v2 import S, box, W, vgrad, glow, cloud, heart, wood_sign, bubble, font
 
+def blob(d, cx, cy, rx, ry, col):
+    d.ellipse(box(cx - rx, cy - ry, cx + rx, cy + ry), fill=col)
+
+def ridge(d, pts, col):
+    """Silhueta de serra suavizada (cosseno entre os pontos)."""
+    line = []
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        for i in range(12):
+            t = i / 12; e = (1 - math.cos(math.pi * t)) / 2
+            line.append((S(x0 + (x1 - x0) * t), S(y0 + (y1 - y0) * e)))
+    line.append((S(pts[-1][0]), S(pts[-1][1])))
+    d.polygon(line + [(S(W), S(W)), (0, S(W))], fill=col)
+
+PALETA = {
+    "dia": dict(sky=((72, 156, 230), (255, 226, 190)), far=(132, 164, 204), mid=(102, 164, 140),
+                near=(108, 182, 96), g=((122, 196, 88), (38, 112, 58)), path=(226, 194, 140),
+                leaf=((30, 92, 56), (52, 134, 64), (96, 172, 74), (164, 212, 92)), trunk=(112, 76, 50),
+                wall=(252, 240, 218), roof=(196, 90, 62), win=(170, 214, 240)),
+    "noite": dict(sky=((8, 12, 40), (66, 62, 112)), far=(44, 52, 96), mid=(30, 58, 80),
+                  near=(28, 70, 62), g=((34, 82, 62), (10, 34, 36)), path=(96, 88, 92),
+                  leaf=((10, 38, 40), (18, 58, 52), (30, 82, 62), (60, 116, 82)), trunk=(62, 46, 42),
+                  wall=(132, 122, 132), roof=(112, 56, 60), win=(255, 214, 120)),
+    "chuva": dict(sky=((82, 98, 118), (166, 176, 184)), far=(114, 132, 150), mid=(86, 122, 112),
+                  near=(78, 134, 86), g=((86, 144, 78), (32, 80, 52)), path=(164, 146, 118),
+                  leaf=((26, 70, 48), (40, 100, 58), (66, 130, 68), (112, 166, 86)), trunk=(84, 62, 46),
+                  wall=(206, 196, 184), roof=(136, 70, 58), win=(255, 214, 130)),
+}
+
 def pomar_base(variant):
-    """Pomar detalhado; variant: dia | noite | chuva. Sem HUD/placas."""
+    """Pomar com serras em camadas; variant: dia | noite | chuva. Sem HUD."""
     random.seed({"dia": 42, "noite": 43, "chuva": 44}[variant])
+    p = PALETA[variant]
     img = Image.new("RGBA", (S(W), S(W)), (0, 0, 0, 255))
-    if variant == "dia":
-        vgrad(img, (70, 150, 225), (190, 225, 245), 0, 150)
-    elif variant == "noite":
-        vgrad(img, (10, 18, 52), (38, 52, 96), 0, 150)
-    else:
-        vgrad(img, (96, 112, 130), (150, 162, 172), 0, 150)
+    vgrad(img, p["sky"][0], p["sky"][1], 0, 140)
     d = ImageDraw.Draw(img)
     if variant == "dia":
-        glow(img, 52, 44, 34, (255, 220, 120), 130); d = ImageDraw.Draw(img)
-        d.ellipse(box(38, 30, 66, 58), fill=(255, 226, 110), outline=(240, 180, 60), width=int(S(1.6)))
-        for a in range(0, 360, 30):
-            x1, y1 = 52 + 19 * math.cos(math.radians(a)), 44 + 19 * math.sin(math.radians(a))
-            x2, y2 = 52 + 26 * math.cos(math.radians(a)), 44 + 26 * math.sin(math.radians(a))
-            d.line([(S(x1), S(y1)), (S(x2), S(y2))], fill=(255, 205, 80), width=int(S(2.4)))
-        cloud(d, 130, 36, .85); cloud(d, 186, 58, .6); cloud(d, 92, 70, .5)
+        glow(img, 164, 56, 40, (255, 232, 150), 170); d = ImageDraw.Draw(img)
+        blob(d, 164, 56, 14, 14, (255, 240, 168))
+        cloud(d, 128, 40, .62); cloud(d, 204, 82, .5); cloud(d, 118, 82, .38)
     elif variant == "noite":
-        for _ in range(90):
-            x, y = random.uniform(4, W - 4), random.uniform(4, 118)
-            r = random.uniform(.7, 1.7)
-            d.ellipse(box(x - r, y - r, x + r, y + r), fill=(255, 248, 210))
-        glow(img, 190, 40, 26, (240, 240, 200), 90); d = ImageDraw.Draw(img)
-        d.ellipse(box(176, 26, 204, 54), fill=(252, 244, 200))
-        d.ellipse(box(188, 22, 214, 48), fill=(16, 26, 62))
-        cloud(d, 90, 52, .7, col=(52, 64, 104), shade=(38, 48, 84))
+        for _ in range(110):
+            x, y = random.uniform(4, W - 4), random.uniform(4, 110)
+            r = random.choice((.45, .6, .6, 1.1))
+            blob(d, x, y, r, r, (255, 248, 214))
+        glow(img, 164, 54, 34, (220, 225, 255), 110); d = ImageDraw.Draw(img)
+        blob(d, 164, 54, 14, 14, (250, 244, 208))
+        blob(d, 171, 49, 12, 12, (30, 32, 72))
     else:
-        for cx, cy, s in ((60, 34, 1.1), (140, 26, 1.25), (205, 44, .95), (105, 58, .8)):
-            cloud(d, cx, cy, s, col=(128, 140, 154), shade=(104, 116, 130))
-    # morros
-    hill = {"dia": (96, 168, 96), "noite": (30, 62, 58), "chuva": (74, 116, 84)}[variant]
-    hill2 = {"dia": (82, 150, 88), "noite": (24, 52, 52), "chuva": (64, 104, 76)}[variant]
-    d.ellipse(box(-50, 104, 120, 172), fill=hill)
-    d.ellipse(box(110, 100, 290, 172), fill=hill2)
-    # casinha direita (janela acesa a noite/chuva)
-    wall = {"dia": (250, 238, 214), "noite": (150, 138, 128), "chuva": (214, 200, 182)}[variant]
-    d.rectangle(box(166, 96, 226, 160), fill=wall, outline=(110, 78, 50), width=int(S(1.4)))
-    d.polygon([(S(158), S(98)), (S(196), S(64)), (S(234), S(98))],
-              fill=(176, 84, 58) if variant == "dia" else (120, 58, 44), outline=(100, 48, 34))
-    d.rectangle(box(188, 122, 206, 160), fill=(128, 80, 46), outline=(84, 50, 28), width=int(S(1.4)))
-    win = (255, 214, 130) if variant != "dia" else (190, 225, 245)
-    if variant == "noite":
-        glow(img, 180, 113, 16, (255, 205, 110), 110); glow(img, 217, 113, 16, (255, 205, 110), 110)
+        for cx, cy, s in ((56, 34, 1.2), (134, 30, 1.35), (206, 48, 1.1), (100, 62, .8), (178, 74, .7)):
+            cloud(d, cx, cy, s, col=(136, 148, 162), shade=(108, 120, 136))
+    ridge(d, [(0, 108), (44, 88), (88, 112), (132, 84), (178, 110), (210, 94), (233, 104)], p["far"])
+    ridge(d, [(0, 124), (52, 112), (104, 130), (160, 106), (233, 126)], p["mid"])
+    ridge(d, [(0, 142), (60, 132), (120, 144), (188, 130), (233, 140)], p["near"])
+    vgrad(img, p["g"][0], p["g"][1], 148, W); d = ImageDraw.Draw(img)
+    # caminho sinuoso ate a casa
+    left, right = [], []
+    for i in range(41):
+        t = i / 40
+        x = 190 - 74 * t + 16 * math.sin(t * math.pi * 1.6)
+        y = 146 + 90 * t; w = 2.5 + 25 * t * t
+        left.append((S(x - w), S(y))); right.append((S(x + w), S(y)))
+    d.polygon(left + right[::-1], fill=p["path"])
+    # casinha com chamine (a fumaca e animada no renderer)
+    d.rectangle(box(201, 101, 208, 118), fill=p["roof"])
+    d.rectangle(box(199, 99, 210, 103), fill=(96, 56, 44))
+    d.rectangle(box(172, 118, 214, 148), fill=p["wall"], outline=(104, 74, 52), width=int(S(1)))
+    d.polygon([(S(165), S(121)), (S(193), S(97)), (S(221), S(121))], fill=p["roof"], outline=(96, 48, 36))
+    d.rounded_rectangle(box(187, 129, 199, 148), radius=S(5), fill=(132, 84, 52))
+    blob(d, 196.5, 140, 1, 1, (250, 210, 110))
+    if variant != "dia":
+        glow(img, 179, 133, 11, (255, 200, 100), 130); glow(img, 207, 133, 11, (255, 200, 100), 130)
         d = ImageDraw.Draw(img)
-    for x in (172, 211):
-        d.rectangle(box(x, 106, x + 12, 120), fill=win, outline=(110, 78, 50), width=int(S(1.3)))
-        d.line([(S(x + 6), S(106)), (S(x + 6), S(120))], fill=(110, 78, 50), width=int(S(1)))
-        d.line([(S(x), S(113)), (S(x + 12), S(113))], fill=(110, 78, 50), width=int(S(1)))
-    # cerca esquerda/centro
-    fence = (146, 102, 62) if variant == "dia" else (104, 74, 46)
-    for x in range(2, 92, 13):
-        d.polygon([(S(x), S(150)), (S(x + 3.5), S(140)), (S(x + 7), S(150)),
-                   (S(x + 7), S(168)), (S(x), S(168))], fill=fence, outline=(90, 62, 36))
-    d.rectangle(box(0, 152, 96, 156), fill=fence)
-    d.rectangle(box(0, 161, 96, 165), fill=fence)
-    # grama
-    g1, g2 = {"dia": ((104, 190, 90), (48, 130, 56)), "noite": ((34, 84, 54), (18, 56, 38)),
-              "chuva": ((76, 142, 76), (40, 102, 52))}[variant]
-    vgrad(img, g1, g2, 152, W); d = ImageDraw.Draw(img)
-    d.ellipse(box(-30, 140, 150, 192), fill=g1)
-    d.ellipse(box(90, 144, 270, 198), fill=g2)
-    if variant == "chuva":  # pocinhas
-        for x, y, r in ((52, 204, 20), (168, 220, 26), (116, 186, 13)):
-            d.ellipse(box(x - r, y - r * .28, x + r, y + r * .28), fill=(150, 178, 196))
-            d.ellipse(box(x - r * .6, y - r * .16, x + r * .3, y + r * .1), fill=(190, 214, 228))
-    # jabuticabeira esquerda grande (estilo mockup Clima)
-    d.polygon([(S(30), S(172)), (S(40), S(100)), (S(52), S(100)), (S(60), S(172))], fill=(104, 70, 44))
-    for x1, y1 in ((8, 58), (26, 38), (62, 34), (86, 56)):
-        d.line([(S(46), S(108)), (S(x1), S(y1))], fill=(104, 70, 44), width=int(S(5.5)))
-    greens = [(52, 128, 62), (66, 150, 70), (42, 110, 56), (84, 168, 80), (58, 140, 88)]
-    if variant == "noite":
-        greens = [(24, 74, 44), (30, 88, 50), (18, 62, 40), (38, 100, 56)]
-    elif variant == "chuva":
-        greens = [(44, 110, 58), (54, 128, 64), (36, 96, 52), (66, 142, 72)]
-    for _ in range(120):
-        cx, cy = random.gauss(46, 32), random.gauss(56, 27)
-        r = random.uniform(9, 20)
-        d.ellipse(box(cx - r, cy - r * .8, cx + r, cy + r * .8), fill=random.choice(greens))
-    for _ in range(52):
-        if random.random() < .45:
-            x, y = random.uniform(34, 58), random.uniform(100, 168)
-        else:
-            x, y = random.gauss(46, 29), random.gauss(60, 25)
-        r = random.uniform(2.6, 4.2)
-        d.ellipse(box(x - r, y - r, x + r, y + r), fill=(52, 34, 84))
-        d.ellipse(box(x - r * .45, y - r * .55, x, y - r * .1), fill=(165, 145, 215))
-    # flores + grama detalhe + vaso
-    for _ in range(220):
-        x, y = random.uniform(0, W), random.uniform(160, W)
-        d.line([(S(x), S(y)), (S(x + random.uniform(-1.5, 1.5)), S(y - random.uniform(3, 7)))],
-               fill=random.choice([g1, (150, 216, 110) if variant == "dia" else g1]), width=int(S(.9)))
-    for _ in range(44):
-        x, y = random.uniform(2, W - 2), random.uniform(168, W - 4)
-        col = random.choice([(248, 130, 170), (252, 210, 90), (255, 255, 255), (196, 150, 240)])
+    for x in (175, 203):
+        d.rectangle(box(x, 128, x + 8, 138), fill=p["win"], outline=(104, 74, 52), width=int(S(.9)))
+        d.line([(S(x + 4), S(128)), (S(x + 4), S(138))], fill=(104, 74, 52), width=int(S(.7)))
+    # jabuticabeira: copa em 4 tons (luz vinda da direita)
+    tr = p["trunk"]
+    d.polygon([(S(24), S(184)), (S(36), S(150)), (S(38), S(92)), (S(50), S(92)), (S(52), S(150)), (S(68), S(184))], fill=tr)
+    for x1, y1, w in ((10, 66, 6), (30, 36, 5), (70, 42, 5), (86, 68, 4)):
+        d.line([(S(44), S(112)), (S(x1), S(y1))], fill=tr, width=int(S(w)))
+    lobes = ((42, 52, 38), (16, 70, 27), (72, 64, 27), (52, 30, 28), (22, 40, 26), (60, 82, 20))
+    for layer, (dx, dy, k, n) in enumerate(((-2, 5, 1.04, 30), (0, 0, .92, 34), (4, -5, .66, 30), (8, -10, .36, 14))):
+        for cx, cy, r in lobes:
+            blob(d, cx + dx, cy + dy, r * k * .74, r * k * .62, p["leaf"][layer])
+            for _ in range(n):
+                a = random.uniform(0, 6.283); q = random.uniform(.55, 1.0) * r * k
+                x = cx + dx + math.cos(a) * q; y = cy + dy + math.sin(a) * q * .82
+                blob(d, x, y, random.uniform(2.4, 4.4), random.uniform(1.8, 3.2), p["leaf"][layer])
+    # jabuticaba nasce grudada no tronco e nos galhos
+    frutas = [(random.uniform(37, 51), random.uniform(96, 176)) for _ in range(30)]
+    for x1, y1 in ((10, 66), (70, 42), (86, 68)):
+        frutas += [(44 + (x1 - 44) * t + random.uniform(-2, 2), 112 + (y1 - 112) * t + random.uniform(-2, 2))
+                   for t in (.16, .24, .33, .43)]
+    for x, y in frutas:
+        r = random.uniform(2.2, 3.3)
+        blob(d, x, y, r, r, (44, 24, 68))
+        blob(d, x - r * .3, y - r * .35, r * .3, r * .3, (190, 170, 232))
+    # tufos, flores nas bordas (centro livre pro Juquinha e atalhos)
+    for _ in range(260):
+        x, y = random.uniform(0, W), random.uniform(154, W)
+        h = 2 + (y - 150) / 22
+        d.line([(S(x), S(y)), (S(x + random.uniform(-2, 2)), S(y - h))],
+               fill=p["leaf"][2 if random.random() < .5 else 1], width=int(S(.9)))
+    cores = [(248, 130, 170), (252, 210, 90), (255, 255, 255), (196, 150, 240)]
+    for cx, cy in ((24, 162), (64, 188), (212, 166), (176, 186), (56, 214), (182, 214)):
+        col = random.choice(cores)
         if variant == "noite":
             col = tuple(int(c * .55) for c in col)
-        for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2)):
-            d.ellipse(box(x + dx - 1.6, y + dy - 1.6, x + dx + 1.6, y + dy + 1.6), fill=col)
-        d.ellipse(box(x - 1.2, y - 1.2, x + 1.2, y + 1.2), fill=(250, 180, 60))
-    d.polygon([(S(8), S(196)), (S(34), S(196)), (S(30), S(220)), (S(12), S(220))],
-              fill=(196, 110, 72), outline=(140, 74, 46))
-    for _ in range(22):
-        x, y = random.gauss(21, 8), random.gauss(188, 6)
-        r = random.uniform(3.5, 7)
-        d.ellipse(box(x - r, y - r * .7, x + r, y + r * .7), fill=random.choice(greens))
-    heart(d, 21, 184, 4.5)
+        for _ in range(5):
+            x, y = random.gauss(cx, 9), random.gauss(cy, 5)
+            for k in range(5):
+                a = k * 1.2566
+                blob(d, x + 2.1 * math.cos(a), y + 2.1 * math.sin(a), 1.5, 1.5, col)
+            blob(d, x, y, 1.1, 1.1, (250, 176, 56))
+    if variant == "chuva":
+        for x, y, r in ((62, 202, 19), (170, 210, 23), (104, 180, 11)):
+            blob(d, x, y, r, r * .26, (138, 168, 190))
+            blob(d, x - r * .2, y - r * .05, r * .5, r * .09, (196, 218, 232))
     return img
 
 def scene_clima():
     img = pomar_base("dia")
     d = ImageDraw.Draw(img)
-    # faixa superior estilo mockup (titulo e do overlay real? aqui placeholder)
-    d.rounded_rectangle(box(38, 10, 196, 36), radius=S(8), fill=(205, 235, 250),
+    d.rounded_rectangle(box(70, 20, 164, 46), radius=S(13), fill=(236, 247, 255),
                         outline=(120, 175, 210), width=int(S(1.2)))
-    f = font(13); d.text((S(66), S(15)), "Clima", font=f, fill=(74, 48, 32))
-    d.ellipse(box(48, 16, 62, 30), fill=(255, 214, 90))
-    cloud(d, 56, 30, .34)
-    f2 = font(8.5)
-    d.text((S(150), S(13)), "Hoje", font=f2, fill=(120, 70, 50))
-    d.text((S(150), S(23)), "Quintal", font=f2, fill=(120, 70, 50))
-    # plaquinha grande de dados (mockup): SEM valores na arte — temp/condicao/
-    # umidade/vento reais sao overlay do renderer (weather Open-Meteo).
-    wood_sign(d, 112, 108, 224, 196, [])
+    glow(img, 91, 33, 12, (255, 214, 90), 130); d = ImageDraw.Draw(img)
+    d.ellipse(box(84, 26, 98, 40), fill=(255, 204, 76))
+    cloud(d, 94, 38, .34)
+    d.text((S(110), S(25)), "Clima", font=font(13), fill=(74, 48, 32))
+    for x in (126, 188):  # pes da placa
+        d.rectangle(box(x, 176, x + 8, 208), fill=(100, 62, 34))
+    wood_sign(d, 106, 94, 216, 182, [])
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle(box(126, 120, 138, 162), radius=S(6), fill=(255, 248, 238),
+    d.rounded_rectangle(box(120, 106, 132, 148), radius=S(6), fill=(255, 248, 238),
                         outline=(150, 90, 60), width=int(S(1.4)))
-    d.ellipse(box(124, 152, 140, 168), fill=(232, 76, 60), outline=(150, 90, 60), width=int(S(1.2)))
-    for x in (128, 206):  # pes da placa
-        d.rectangle(box(x, 196, x + 8, 216), fill=(100, 62, 34))
+    d.ellipse(box(118, 138, 134, 154), fill=(232, 76, 60), outline=(150, 90, 60), width=int(S(1.2)))
     return img
 
 def scene_agenda():
     random.seed(7)
     img = v2.office_base(); d = ImageDraw.Draw(img)
-    # calendario grande na parede
-    d.rounded_rectangle(box(52, 26, 196, 176), radius=S(6), fill=(255, 250, 240),
-                        outline=(120, 84, 54), width=int(S(2)))
-    d.rounded_rectangle(box(52, 26, 196, 54), radius=S(6), fill=(214, 92, 84))
-    f = font(14); d.text((S(86), S(32)), "Dezembro", font=f, fill=(255, 248, 238))
-    for x in (72, 176):
-        d.ellipse(box(x - 4, 20, x + 4, 34), fill=(90, 90, 100))
-    f2 = font(9, bold=False)
-    days = ["D", "S", "T", "Q", "Q", "S", "S"]
-    for i, t in enumerate(days):
-        d.text((S(64 + i * 18), S(58)), t, font=f2, fill=(150, 110, 80))
-    n = 1
-    for row in range(5):
-        for col in range(7):
-            if n > 31: break
-            x, y = 60 + col * 18, 74 + row * 19
-            if n == 25:
-                heart(d, x + 7, y + 7, 8)
-                d.text((S(x + 2), S(y + 1)), str(n), font=f2, fill=(255, 255, 255))
-            else:
-                d.text((S(x + 2), S(y + 1)), str(n), font=f2, fill=(90, 64, 44))
-            n += 1
-    bubble(d, 96, 182, 224, 222, ["Hoje: Natal!", "sem compromisso, sô"], tail_x=130, sz=9.5)
+    # folha do calendario; mes, dias e "hoje" sao desenhados pelo renderer
+    d.rounded_rectangle(box(48, 31, 190, 165), radius=S(9), fill=(70, 44, 28))
+    d.rounded_rectangle(box(46, 28, 186, 160), radius=S(9), fill=(255, 250, 240),
+                        outline=(120, 84, 54), width=int(S(1.6)))
+    d.rounded_rectangle(box(46, 28, 186, 58), radius=S(9), fill=(214, 92, 84))
+    d.rectangle(box(46, 48, 186, 58), fill=(214, 92, 84))
+    for x in (68, 164):
+        d.rounded_rectangle(box(x - 3, 20, x + 3, 36), radius=S(3), fill=(90, 90, 100))
     return img
 
 def scene_luzes():
@@ -227,10 +217,10 @@ def main():
     scenes = {"home_dia": pomar_base("dia"), "home_noite": pomar_base("noite"),
               "home_chuva": pomar_base("chuva"), "clima": scene_clima(),
               "agenda": scene_agenda(), "luzes": scene_luzes()}
-    dogs = {e: v2.draw_dog(e) for e in ("feliz", "sono", "neutro")}
-    place = {"home_dia": ("feliz", 59, 80, .82), "home_noite": ("sono", 59, 80, .82),
-             "home_chuva": ("neutro", 59, 80, .82), "clima": ("feliz", 8, 96, .8),
-             "agenda": ("neutro", 8, 92, .8), "luzes": ("feliz", 92, 96, .8)}
+    dogs = {e: v2.draw_dog(e) for e in ("neutro",)}
+    place = {"home_dia": ("neutro", 59, 80, .82), "home_noite": ("neutro", 59, 80, .82),
+             "home_chuva": ("neutro", 59, 80, .82), "clima": ("neutro", 8, 96, .8),
+             "agenda": ("neutro", 82, 160, .5), "luzes": ("neutro", 92, 96, .8)}
     mask = Image.new("L", (466, 466), 0)
     ImageDraw.Draw(mask).ellipse([0, 0, 465, 465], fill=255)
     for name, bg in scenes.items():

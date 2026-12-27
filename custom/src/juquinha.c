@@ -14,6 +14,11 @@ void jq_init(jq_state_t *st, int hour) {
     st->needs.energy = 80;
     st->needs.affection = 70;
     st->needs.mood = 10;
+    st->needs.hygiene = 80;
+    st->needs.health = 90;
+    st->needs.study = 40;
+    st->sleeping = false;
+    st->decay_ms = 0;
     st->hour = clampi(hour, 0, 23);
     st->emotion_ms = 0;
     st->speaking = false;
@@ -25,6 +30,9 @@ void jq_init(jq_state_t *st, int hour) {
 static jq_emotion_t base_emotion(const jq_state_t *st) {
     if (st->speaking) return JQ_EMO_SPEAKING;
     if (st->listening) return JQ_EMO_LISTENING;
+    if (st->sleeping) return JQ_EMO_SLEEPY;
+    if (st->needs.health < 30) return JQ_EMO_CRYING;
+    if (st->needs.hygiene < 25) return JQ_EMO_SARCASTIC;
     if (st->needs.energy < 20 || st->hour >= 23 || st->hour < 6)
         return JQ_EMO_SLEEPY;
     if (st->needs.satiety < 25) return JQ_EMO_HUNGRY;
@@ -46,14 +54,17 @@ void jq_event(jq_state_t *st, jq_event_t ev, uint32_t dt_ms) {
     case JQ_EV_TICK: {
         /* Decaimento lento: ~1 ponto a cada 2 min acordado. */
         static const uint32_t STEP_MS = 120000;
-        uint32_t steps = dt_ms / STEP_MS;
-        if (steps == 0 && dt_ms > 0) {
-            /* acumula via emotion_ms nao; tick curto so conta emocao */
-        }
+        st->decay_ms += dt_ms;
+        uint32_t steps = st->decay_ms / STEP_MS;
+        st->decay_ms %= STEP_MS;
         for (uint32_t i = 0; i < steps; i++) {
             n->satiety = clampi(n->satiety - 1, 0, 100);
             n->affection = clampi(n->affection - 1, 0, 100);
-            if (st->screen == JQ_SCREEN_AOD)
+            n->hygiene = clampi(n->hygiene - 1, 0, 100);
+            n->study = clampi(n->study - 1, 0, 100);
+            if (n->satiety < 25 || n->hygiene < 25)
+                n->health = clampi(n->health - 2, 0, 100);
+            if (st->screen == JQ_SCREEN_AOD || st->sleeping)
                 n->energy = clampi(n->energy + 2, 0, 100); /* dormindo */
             else
                 n->energy = clampi(n->energy - 1, 0, 100);
@@ -100,7 +111,26 @@ void jq_event(jq_state_t *st, jq_event_t ev, uint32_t dt_ms) {
         n->mood = clampi(n->mood - 20, -100, 100);
         set_transient(st, JQ_EMO_CRYING, 8000);
         break;
+    case JQ_EV_BATH:
+        n->hygiene = 100;
+        set_transient(st, JQ_EMO_HAPPY, 4000);
+        break;
+    case JQ_EV_STUDY:
+        n->study = clampi(n->study + 20, 0, 100);
+        n->energy = clampi(n->energy - 8, 0, 100);
+        set_transient(st, JQ_EMO_THINKING, 4000);
+        break;
+    case JQ_EV_MEDICINE:
+        n->health = clampi(n->health + 40, 0, 100);
+        set_transient(st, JQ_EMO_SARCASTIC, 3000); /* remedio e ruim */
+        break;
+    case JQ_EV_SLEEP:
+        st->sleeping = !st->sleeping;
+        st->emotion_ms = 0;
+        st->emotion = base_emotion(st);
+        break;
     case JQ_EV_WAKE_WORD:
+        st->sleeping = false;
         st->listening = true;
         st->screen = JQ_SCREEN_LISTEN;
         st->emotion = JQ_EMO_LISTENING;

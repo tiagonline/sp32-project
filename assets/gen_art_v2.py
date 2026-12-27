@@ -8,7 +8,7 @@ art rico, perto dos mockups aprovados, sem o bloco 64x64 da v1.
 Saidas: PNGs de preview + juquinha_art_v2.h (paleta RGB565 + indices).
 """
 import math, random
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
 
 SS = 4
 W = 233
@@ -79,128 +79,72 @@ def bubble(d, x0, y0, x1, y1, lines, tail_x, sz=10.5):
 # ---------------------------------------------------------------- cachorro
 # Sprite 140x140 logico, sentado de frente, cabeca grande (chibi).
 DOG = 140
+NP = 47          # grade 8-bit: 47 x 47 pixels de arte, cada um vale 3 no sprite
+
 def draw_dog(expr):
+    """Juquinha 8-bit: corpo reduzido pra grade e rosto pintado pixel a pixel."""
+    K = (74, 42, 34); F = (240, 172, 92); FD = (182, 108, 58); FL = (255, 200, 128)
+    CR = (255, 244, 224); EAR = (146, 80, 46); GR = (44, 160, 110); GO = (255, 204, 70)
+    W_ = (255, 255, 255); PK = (248, 132, 150); BL = (255, 142, 136); EY = (40, 22, 26)
+    RD = (226, 62, 70); AG = (116, 196, 252); Z = (170, 200, 255); MO = (150, 58, 64)
     img = Image.new("RGBA", (S(DOG), S(DOG)), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    fur, fur_d, fur_l = (196, 128, 62), (150, 92, 40), (224, 164, 96)
-    cream, cream_d = (252, 238, 214), (232, 208, 172)
-    ink = (58, 36, 22)
-    ears_up = expr in ("ouvindo",)
-    # rabo
-    d.polygon([(S(96), S(112)), (S(124), S(96)), (S(128), S(84)), (S(118), S(82)),
-               (S(104), S(98)), (S(94), S(104))], fill=fur_d)
-    d.ellipse(box(112, 78, 130, 94), fill=fur_l)
-    # corpo sentado
-    d.ellipse(box(38, 78, 102, 134), fill=fur)
-    d.ellipse(box(38, 78, 102, 134), outline=ink, width=int(S(1.4)))
-    d.ellipse(box(52, 92, 88, 132), fill=cream)               # barriga
-    d.ellipse(box(44, 84, 62, 118), fill=fur_l)               # luz lateral
-    # patas dianteiras + pes
-    for x in (52, 78):
-        d.rounded_rectangle(box(x, 104, x + 11, 132), radius=S(5), fill=fur,
-                            outline=ink, width=int(S(1.2)))
-        d.ellipse(box(x - 3, 126, x + 14, 136), fill=cream, outline=ink, width=int(S(1.1)))
-        for t in (-1, 4):
-            d.line([(S(x + 5 + t), S(129)), (S(x + 5 + t), S(134))], fill=ink, width=int(S(.8)))
-    for x in (30, 96):                                        # pes traseiros
-        d.ellipse(box(x, 122, x + 18, 136), fill=fur_d, outline=ink, width=int(S(1.1)))
-    # orelhas
-    if ears_up:
-        for sx, flip in ((44, 1), (96, -1)):
-            d.polygon([(S(sx), S(38)), (S(sx + 4 * flip), S(4)), (S(sx + 20 * flip), S(16)),
-                       (S(sx + 18 * flip), S(42))], fill=fur_d, outline=ink)
-            d.polygon([(S(sx + 5 * flip), S(34)), (S(sx + 7 * flip), S(13)),
-                       (S(sx + 15 * flip), S(20)), (S(sx + 14 * flip), S(36))], fill=(240, 170, 150))
-    else:
-        droop = 8 if expr in ("puto", "choro", "sono") else 0
-        for x0 in (24, 92):
-            d.ellipse(box(x0, 26 + droop, x0 + 26, 78 + droop), fill=fur_d, outline=ink, width=int(S(1.4)))
-            d.ellipse(box(x0 + 5, 36 + droop, x0 + 19, 70 + droop), fill=(168, 104, 52))
-    # cabeca
-    d.ellipse(box(30, 14, 110, 92), fill=fur, outline=ink, width=int(S(1.6)))
-    d.ellipse(box(38, 20, 74, 52), fill=fur_l)                # luz na testa
-    d.ellipse(box(30, 14, 110, 92), outline=ink, width=int(S(1.6)))
-    # focinho
-    d.ellipse(box(48, 54, 92, 90), fill=cream)
-    d.ellipse(box(56, 62, 84, 88), fill=(255, 246, 228))
-    # nariz
-    d.ellipse(box(62, 56, 78, 68), fill=(46, 30, 26))
-    d.ellipse(box(65, 58, 71, 62), fill=(140, 110, 100))
-    # bochechas
-    for x in (40, 92):
-        d.ellipse(box(x, 62, x + 12, 72), fill=(244, 160, 130))
-    # olhos + sobrancelhas
-    eyes_closed = expr in ("sono", "piscando", "feliz")
-    for cx in (52, 88):
-        if eyes_closed:
-            d.arc(box(cx - 7, 40, cx + 7, 52), start=15, end=165, fill=ink, width=int(S(2.2)))
-        elif expr == "sarcastico":
-            d.ellipse(box(cx - 6, 42, cx + 6, 54), fill=(40, 26, 20))
-            d.ellipse(box(cx - 2, 43, cx + 2, 48), fill=(255, 255, 255))
-            d.rectangle(box(cx - 8, 38, cx + 8, 46), fill=fur)   # palpebra pesada
-            d.line([(S(cx - 8), S(46)), (S(cx + 8), S(46))], fill=ink, width=int(S(1.8)))
+    def oval(x0, y0, x1, y1, c, borda=True):
+        d.ellipse(box(x0, y0, x1, y1), fill=c, outline=K if borda else None, width=int(S(3)))
+    oval(93, 98, 117, 119, FD); oval(104, 93, 123, 112, CR)          # rabo
+    oval(42, 80, 98, 133, F); oval(54, 92, 86, 130, CR, False)       # corpo
+    oval(46, 116, 68, 136, CR); oval(72, 116, 94, 136, CR)           # patas
+    oval(25, 16, 115, 92, F)                                         # cabeca
+    d.ellipse(box(38, 21, 62, 36), fill=FL)
+    d.rounded_rectangle(box(63, 18, 77, 66), radius=S(6), fill=CR)
+    d.ellipse(box(46, 57, 94, 89), fill=CR)
+    for pts in ([(63, 20), (68, 6), (73, 18)], [(70, 18), (82, 9), (77, 22)]):
+        d.polygon([(S(x), S(y)) for x, y in pts], fill=F, outline=K, width=int(S(3)))
+    d.rectangle(box(50, 90, 90, 96), fill=GR)                        # coleira
+    oval(63, 93, 77, 108, GO)                                        # plaquinha lisa
+    for lado in (-1, 1):
+        ear = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        e = ImageDraw.Draw(ear)
+        e.ellipse(box(57, 15, 83, 67), fill=FD, outline=K, width=int(S(3.2)))
+        e.ellipse(box(65, 30, 75, 59), fill=EAR)
+        triste = expr == "triste"
+        if expr == "ouvindo":
+            ang, px, py = lado * -140, 70 + lado * 37, 21
         else:
-            d.ellipse(box(cx - 7, 38, cx + 7, 56), fill=(40, 26, 20))
-            d.ellipse(box(cx - 3, 40, cx + 2, 47), fill=(255, 255, 255))
-            d.ellipse(box(cx + 2, 49, cx + 5, 53), fill=(255, 220, 190))
-    brow = {"puto": ((44, 34, 60, 42), (96, 34, 80, 42)),
-            "choro": ((44, 40, 60, 33), (96, 40, 80, 33)),
-            "sarcastico": ((44, 36, 60, 34), (96, 32, 80, 36)),
-            "ouvindo": ((44, 33, 60, 31), (96, 33, 80, 31))}.get(expr)
-    if brow:
-        for (x0, y0, x1, y1) in brow:
-            d.line([(S(x0), S(y0)), (S(x1), S(y1))], fill=ink, width=int(S(2.6)))
-    # boca por expressao / visema
-    if expr in ("feliz", "ouvindo"):
-        d.pieslice(box(58, 64, 82, 88), start=10, end=170, fill=(120, 52, 48), outline=ink, width=int(S(1.2)))
-        d.ellipse(box(63, 76, 77, 90), fill=(244, 130, 150), outline=ink, width=int(S(1)))
-        d.line([(S(70), S(80)), (S(70), S(88))], fill=(210, 96, 118), width=int(S(1.2)))
-    elif expr == "puto":
-        d.rounded_rectangle(box(58, 72, 82, 84), radius=S(3), fill=(255, 252, 246),
-                            outline=ink, width=int(S(1.4)))
-        for x in (64, 70, 76):
-            d.line([(S(x), S(72)), (S(x), S(84))], fill=ink, width=int(S(1)))
-        d.line([(S(58), S(78)), (S(82), S(78))], fill=ink, width=int(S(1)))
-        d.polygon([(S(60), S(72)), (S(64), S(72)), (S(62), S(79))], fill=(255, 255, 255), outline=ink)
-        d.polygon([(S(76), S(72)), (S(80), S(72)), (S(78), S(79))], fill=(255, 255, 255), outline=ink)
-        for x, y in ((34, 30), (104, 26)):                    # veia de raiva
-            d.line([(S(x - 4), S(y)), (S(x + 4), S(y))], fill=(220, 60, 60), width=int(S(2)))
-            d.line([(S(x), S(y - 4)), (S(x), S(y + 4))], fill=(220, 60, 60), width=int(S(2)))
-    elif expr == "choro":
-        d.arc(box(60, 74, 80, 90), start=200, end=340, fill=ink, width=int(S(2.2)))
-        for x in (42, 94):
-            d.polygon([(S(x), S(56)), (S(x - 4), S(68)), (S(x + 4), S(68))], fill=(110, 190, 245))
-            d.ellipse(box(x - 4, 64, x + 4, 74), fill=(110, 190, 245))
-            d.ellipse(box(x - 2, 66, x + 1, 70), fill=(210, 240, 255))
-    elif expr == "sarcastico":
-        d.arc(box(58, 62, 84, 82), start=20, end=130, fill=ink, width=int(S(2.2)))
-    elif expr == "sono":
-        d.ellipse(box(64, 72, 76, 84), fill=(120, 52, 48), outline=ink, width=int(S(1.2)))
-        f = font(13)
-        for i, (x, y, sz) in enumerate(((104, 30, 10), (114, 18, 13), (126, 4, 16))):
-            d.text((S(x), S(y)), "z", font=font(sz), fill=(150, 180, 240))
-    elif expr.startswith("fala"):
-        v = expr[-1]
-        if v == "0":
-            d.arc(box(60, 64, 80, 80), start=15, end=165, fill=ink, width=int(S(2.2)))
-        elif v == "1":
-            d.ellipse(box(61, 70, 79, 82), fill=(120, 52, 48), outline=ink, width=int(S(1.2)))
-            d.ellipse(box(64, 76, 76, 82), fill=(244, 130, 150))
-        elif v == "2":
-            d.ellipse(box(58, 68, 82, 90), fill=(120, 52, 48), outline=ink, width=int(S(1.3)))
-            d.ellipse(box(63, 79, 77, 90), fill=(244, 130, 150))
-            d.rectangle(box(62, 68, 78, 73), fill=(255, 252, 246))
-        else:
-            d.ellipse(box(63, 70, 77, 84), fill=(120, 52, 48), outline=ink, width=int(S(1.3)))
-            d.ellipse(box(66, 73, 74, 81), fill=(90, 36, 36))
-    else:  # neutro / piscando
-        d.arc(box(58, 62, 70, 76), start=15, end=165, fill=ink, width=int(S(2)))
-        d.arc(box(70, 62, 82, 76), start=15, end=165, fill=ink, width=int(S(2)))
-    # coleira verde + medalha
-    d.arc(box(44, 78, 96, 104), start=15, end=165, fill=(34, 140, 84), width=int(S(6)))
-    d.ellipse(box(63, 94, 77, 108), fill=(250, 196, 64), outline=(170, 120, 30), width=int(S(1.2)))
-    heart(d, 70, 100, 4.2, col=(196, 128, 62))
-    return img
+            ang, px, py = lado * (14 if triste else 24), 70 + lado * 40, 52 if triste else 45
+        ear = ear.rotate(ang, resample=Image.BICUBIC, center=(S(70), S(41)))
+        img.alpha_composite(ear.transform(img.size, Image.AFFINE,
+                            (1, 0, -S(px - 70), 0, 1, -S(py - 41)), resample=Image.BICUBIC))
+    # reduz pra grade, trava na paleta e passa o contorno de 1 pixel
+    big = img.crop((0, 0, S(NP * 3), S(NP * 3))) if S(NP * 3) <= img.width else None
+    if big is None:
+        big = Image.new("RGBA", (S(NP * 3), S(NP * 3)), (0, 0, 0, 0)); big.paste(img, (0, 0))
+    lo = big.resize((NP, NP), Image.BOX)
+    px = lo.load()
+    base = (K, F, FD, FL, CR, EAR, GR, GO)
+    for y in range(NP):
+        for x in range(NP):
+            r, g, b, a = px[x, y]
+            px[x, y] = (0, 0, 0, 0) if a < 110 else min(
+                base, key=lambda c: (c[0]-r)**2 + (c[1]-g)**2 + (c[2]-b)**2) + (255,)
+    solido = {(x, y) for y in range(NP) for x in range(NP) if px[x, y][3]}
+    for y in range(NP):
+        for x in range(NP):
+            if (x, y) not in solido and solido & {(x-1, y), (x+1, y), (x, y-1), (x, y+1)}:
+                px[x, y] = K + (255,)
+    def put(x, y, c, w=1, h=1):
+        for j in range(y, y + h):
+            for i in range(x, x + w):
+                if 0 <= i < NP and 0 <= j < NP:
+                    px[i, j] = c + (255,)
+    def art(x, y, linhas, cores):
+        for j, l in enumerate(linhas):
+            for i, ch in enumerate(l):
+                if ch != ".":
+                    put(x + i, y + j, cores[ch])
+    # sem rosto: olhos e boca sao desenhados por codigo (jq_face.h)
+    grande = lo.resize((NP * 3, NP * 3), Image.NEAREST).crop((0, 0, DOG, DOG))
+    return grande.resize((S(DOG), S(DOG)), Image.NEAREST)
 
 # ---------------------------------------------------------------- cenas
 def scene_home():
@@ -472,11 +416,10 @@ def main():
     import os
     here = os.path.dirname(os.path.abspath(__file__))
     scenes = {"home": scene_home(), "escuta": scene_escuta(), "respondendo": scene_respondendo()}
-    exprs = ["neutro", "feliz", "piscando", "ouvindo", "fala0", "fala1", "fala2", "fala3",
-             "puto", "sarcastico", "choro", "sono"]
+    exprs = ["neutro", "ouvindo", "triste"]  # corpos; o rosto e do jq_face.h
     dogs = {e: draw_dog(e) for e in exprs}
     # previews compostos (o que a tela mostra)
-    place = {"home": ("feliz", 59, 80, 0.82), "escuta": ("ouvindo", 36, 76, 0.88), "respondendo": ("fala2", 20, 78, 0.92)}
+    place = {"home": ("neutro", 59, 80, 0.82), "escuta": ("ouvindo", 36, 76, 0.88), "respondendo": ("neutro", 20, 78, 0.92)}
     for name, bg in scenes.items():
         e, x, y, sc = place[name]
         comp = bg.copy()
@@ -493,7 +436,7 @@ def main():
     sheet = Image.new("RGBA", (S(DOG) * 4, S(DOG) * 3), (40, 40, 48, 255))
     for i, e in enumerate(exprs):
         sheet.alpha_composite(dogs[e], (S(DOG) * (i % 4), S(DOG) * (i // 4)))
-    finalize(sheet, DOG * 4).convert("RGB").save(os.path.join(here, "v2_dog_sheet.png"))
+    sheet.resize((DOG * 4, DOG * 3), Image.NEAREST).convert("RGB").save(os.path.join(here, "v2_dog_sheet.png"))
     # header C
     with open(os.path.join(here, "juquinha_art_v2.h"), "w") as f:
         f.write("/* Arte v2 gerada por assets/gen_art_v2.py — nao editar a mao.\n"
@@ -504,7 +447,7 @@ def main():
             q = quantize(finalize(bg, W))
             emit_indexed(f, f"jq_bg_{name}", q)
         for e in exprs:
-            small = finalize(dogs[e], DOG)
+            small = dogs[e].resize((DOG, DOG), Image.NEAREST)  # sem borrar o pixel
             q = quantize(small)
             # paleta com transparente no indice 0
             pal = q.getpalette()
