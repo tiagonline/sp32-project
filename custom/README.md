@@ -1,0 +1,508 @@
+# custom/ — código do Juquinha
+
+Fase 0 (24/12/2026, sem placa): o núcleo portátil já nasceu e roda.
+
+- `include/juquinha.h` + `src/juquinha.c` — C11 puro, sem ESP-IDF/LVGL,
+  sem alocação dinâmica:
+  - **Personalidade/emoções**: necessidades (fome, energia, afeto, humor
+    −100..100) que decaem com o tempo; eventos de carinho, comida,
+    brincar, bronca, bobagem (sarcasmo), abandono (choro); emoção de
+    fundo por necessidade/hora (sono à noite, fome, choro sem afeto,
+    puto/sarcástico/feliz por humor). `jq_tone_hint()` devolve o tom pra
+    IA responder no mesmo clima.
+  - **8 telas aprovadas**: Home/Pet, Escuta, Navegação, Agenda,
+    Luzes/Casa, Clima, Respondendo, AOD. Swipe circula pelas 7 páginas
+    (AOD é repouso, não página); wake word leva pra Escuta, resposta
+    pra Respondendo, fim volta pra Home.
+  - **Lip-sync PT**: envelope de volume com ataque rápido/relaxamento
+    lento, 4 visemas (fechada, entreaberta, aberta, redonda ô/u por
+    queda suave), visema mínimo de 45 ms pra não tremer.
+  - **AOD anti burn-in**: deslocamento da face em quadradinho de 5×5 px,
+    um passo por minuto; dormindo no AOD recarrega energia.
+- `tests/test_juquinha.c` — testes com gcc (todos passando).
+- `tests/demo_dia.c` — "um dia na vida" no terminal.
+
+Rodar:
+
+```sh
+gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+  src/juquinha.c tests/test_juquinha.c -o /tmp/test_juquinha && /tmp/test_juquinha
+```
+
+## Simulador do SDK
+
+`sdk/esp32/simulator/` compila neste Linux (CMake + Make; baixa SDL
+2.32.10 e LVGL 9.6.0 pinados). Painel da nossa placa:
+`MUSE_SIM_BOARD=w175` (466 redondo). Build em `../build-sim/`
+(fora do git; `/tmp` aqui tem só 512 MB e estourou no link).
+
+Próximo passo de integração: o SDK troca o avatar por
+`components/muse/avatar/muse_pixel.c` quando o arquivo existe
+(hook `muse_pixel_cell_rgb565`). É aí que o sprite caramelo entra,
+consumindo o estado deste núcleo. Antes disso, desenhar o sprite
+8-bit (frames por emoção + visemas) em `../assets/`.
+
+## Sprite v1 + simulador (24/12/2026 noite)
+
+- `../assets/gen_sprite.py` desenha por codigo (PIL) 11 frames 64x64:
+  neutro/feliz (Home pomar: jabuticabeira, casinha, plaquinha 9:41),
+  ouvindo + falando com 4 visemas (escritorio), sono (noite), puto,
+  sarcastico, choro. Saidas: PNGs, `juquinha_sheet.png`,
+  `juquinha_frames.h` (RGB565).
+- `src/muse_pixel_juquinha.c` — renderer do hook `muse_pixel` do SDK,
+  ligado ao nucleo: modo do SDK vira evento (wake/reply/bronca),
+  emocao do nucleo escolhe o frame, lip-sync escolhe o visema.
+- `install_avatar.sh` copia renderer+nucleo+frames pra
+  `sdk/esp32/components/muse/avatar/` (sdk/ fora do git).
+- Screenshots reais do simulador w175 (466x466): `sim-home-juquinha.png`,
+  `sim-escuta-juquinha.png`, `sim-falando-juquinha.png`. O avatar ocupa
+  um quadrado de 256px na Home do SDK (layout padrao) — tela cheia
+  redonda e trabalho de UI propria, fase seguinte.
+
+## UI fullscreen redonda + arte v2 (25/12/2026)
+
+Ti julgou o sprite v1 ("esperava melhor desenhado") e exigiu tela redonda
+toda preenchida. Entregue:
+
+- `../assets/gen_art_v2.py` — arte desenhada em supersample 4x (gradientes,
+  sombreamento), reduzida pra cenas 233x233 indexadas 256 cores (x2 = 466)
+  e sprite caramelo 140x140 com 12 expressoes (neutro, feliz, piscando,
+  ouvindo orelha em pe, 4 visemas, puto, sarcastico, choro, sono).
+  Cenas: Home pomar (jabuticabeira, casinha, plaquinha 15:30, placa nome),
+  Escuta escritorio (luminaria, estante, laptop, balao, waveform),
+  Respondendo (balao, notas, waveform). Saida `../assets/juquinha_art_v2.h`
+  (~1,2 MB texto; binario ~430 KB: 3 cenas + 12 sprites indexados).
+- `src/muse_pixel_juquinha_v2.c` — renderer fullscreen: compoe cena+sprite
+  por pixel em `muse_pixel_scale`, sem framebuffer proprio. Respiro (bob),
+  piscar, lip-sync, emocao do nucleo escolhe frame, modo SDK manda na tela
+  (listening=Escuta, speaking=Respondendo, fim=Home).
+- `install_fullscreen.sh` — instala renderer+arte e aplica patches
+  idempotentes no SDK (marcador JUQUINHA_FULLSCREEN): geometria da Home
+  com canvas 466 centrado, botoes/dots fora da tela, chrome invisivel
+  (opa 0), swipe vertical na face -> `juquinha_ui_swipe()` circula
+  Home/Escuta/Respondendo. Swipe horizontal continua Status/Settings.
+- Screenshots reais simulador w175 466x466: `sim-v2-home.png`,
+  `sim-v2-escuta.png`, `sim-v2-falando.png` (+ `-redonda` com mascara
+  circular, como o AMOLED mostra; o framebuffer do sim e quadrado).
+
+Limites honestos: relogio da plaquinha e textos dos baloes sao estaticos na
+arte (legenda/estado do SDK ficam invisiveis com o chrome); proxima fase e
+overlay LVGL com relogio/caption reais sobre a cena. Telas restantes
+(Navegacao, Agenda, Luzes, Clima, AOD) ainda nao desenhadas na v2.
+
+## v3 — grillme rodada 2 (25/12/2026)
+
+Decisoes do Ti: cenario acompanha o externo (dia/noite/chuva), sem placas
+estaticas, AOD com efeito ao acionar, relogio/legenda reais, navegacao por
+atalhos tocaveis, conteudo so quando pronto.
+
+- `../assets/gen_art_v3.py` — Home pomar dia/noite/chuva (sol/lua/estrelas,
+  janela acesa a noite, pocinhas na chuva; SEM plaquinha/placa de nome),
+  Clima estilo mockup (plaquinha 28C/umidade = placeholder de dados),
+  Agenda (calendario), Luzes (sala a noite). Saida `juquinha_art_v3.h`.
+- `src/muse_pixel_juquinha_v3.c` — renderer: chuva e vaga-lumes animados
+  por codigo; relogio real em pilula (fonte pixel 3x5, hora do sistema;
+  fora de Clima/Agenda pra nao sobrepor titulo/calendario); legenda real
+  em Respondendo/Escuta (`JQ_SIM_CAPTION` no simulador); atalhos
+  vaga-lume Agenda/Luzes/Clima na Home + lua (AOD) + voltar nas
+  subpaginas via `juquinha_ui_tap()` (patch JUQUINHA_V3_TAP em muse_ui.c);
+  swipe vertical virou reserva. Ambiente: hora manda dia/noite; chuva
+  entra com a fonte de clima (override `JQ_SIM_ENV` no simulador).
+- **AOD**: preto AMOLED, so face recortada + relogio ambar + JUQUINHA,
+  expressao sono/neutro/feliz por hora/emocao, anti burn-in do nucleo,
+  transicao fade+zoom 0.6s ao acionar e fade ao voltar. Simulador:
+  tecla **S** (sleep) ou **F7** (off) aciona, clique/toque sai; na placa,
+  botao fisico (mode OFF) ou toque na lua da Home.
+- `install_v3.sh` — instala tudo (idempotente, roda o fullscreen antes).
+- Screenshots reais 466x466: `sim-v3-aod`, `sim-v3-aod-transicao`,
+  `sim-v3-home-dia/noite/chuva`, `sim-v3-clima`, `sim-v3-agenda`,
+  `sim-v3-luzes`, `sim-v3-respondendo` (+ `-redonda`).
+  Overrides deterministicos: `JQ_SIM_PAGE/ENV/TIME/CAPTION/AOD_ANIM`
+  com `MUSE_SIM_BOARD=w175`.
+
+Limites honestos: dados do Clima (28C/umidade) e do calendario sao
+placeholder da arte ate ligar fonte real; chuva ainda nao vem de API;
+legenda real depende do texto do turno chegar ao renderer (hoje env/
+padrao); relogio na placa depende de RTC/NTP do firmware.
+
+## Weather Open-Meteo (25/12/2026)
+
+Ti pediu a parte da API de weather. Fonte: Open-Meteo, gratis sem chave,
+coordenadas em `include/weather_local.h` (gitignorado), JSON ~630 bytes, atualiza a cada 15 min.
+
+- `include/weather.h` + `src/weather.c` — parser minimo sem alocacao
+  (so objeto `current`), WMO -> condicao/texto PT, cache TTL 15 min com
+  fallback offline ate 6 h (stale) e invalidacao depois.
+- Renderer v3 busca de verdade no desktop (curl, no maximo 1x/15 min);
+  chuva real liga a Home chuva, `is_day` manda dia/noite, tela Clima
+  mostra temp/condicao/umidade/vento reais na plaquinha (arte sem
+  valores baked; sem rede mostra SEM REDE, dado velho ganha pontinho
+  ambar). Override: `JQ_SIM_WEATHER_FILE=arquivo.json`.
+- `tests/test_weather.c` — 26 verificacoes (exemplos + `--live`).
+- Placa: mesmo parser/cache, transporte esp_http_client HTTPS em task
+  separada. Detalhe e limites em `../docs/weather.md`.
+- Screenshots reais: `sim-v3-clima-real`, `sim-v3-home-real` (dado ao
+  vivo) e `sim-v3-home-chuva-api`/`sim-v3-clima-chuva-api` (JSON de
+  chuva via override, provando a troca de cenario).
+
+## Fidgets V1 (25/12/2026, mockups aprovados pelo Ti)
+
+Ti aprovou desenvolver com o visual o mais próximo possível dos mockups
+(`../mockups-fidgets/08` menu, `02` bolha, `03` apertar), branco em linha
+sobre preto AMOLED. Plano em `../docs/fidgets-plano.md`.
+
+- `include/fidget.h` + `src/fidget.c` — núcleo portátil testável: grade
+  hexagonal de 39 bolhas (estoura no toque/arrastar, reinfla em ~2,6 s,
+  contador discreto de sessão, evento de calma a cada 25), apertar com
+  deformação spring, irritação que sobe apertando repetido (puto +
+  reclamação) e carinho que amolece (feliz). Timeout 2 min sem tocar.
+- Renderer v3: atalho vaga-lume FIDGETS novo na Home (4 atalhos), página
+  Fidgets pentágono igual ao mockup 08 (bolha+apertar ativos;
+  spinner/violão/catraca cinza "EM BREVE", sem ação), bolha cheia/
+  estourada amarrotada com raios no estouro, face em linha deformável
+  com careta, balão "ô, sô!", olho meio fechado e coração no carinho.
+- Toque completo pressionar/arrastar/soltar: patch
+  `JUQUINHA_FIDGET_TOUCH` no `muse_ui.c` (LV_EVENT_PRESSED/PRESSING/
+  RELEASED/PRESS_LOST no canvas) chamando `juquinha_ui_touch`; o tap
+  antigo vira fallback sem disparo duplo. Wake word/botão interrompem
+  via mode; 2 min sem tocar cai pro AOD. Personalidade: carinho/calma
+  viram `JQ_EV_PET`, puto vira `JQ_EV_SCOLD`.
+- `tests/test_fidget.c` — hit-test, arrastar em sequência, reinflar,
+  deformação volta a zero, puto repetido, carinho, timeout. Rodar:
+  `gcc -std=c11 -Wall -Wextra -Werror -Iinclude src/fidget.c
+  tests/test_fidget.c -o /tmp/test_fidget && /tmp/test_fidget`
+- Screenshots reais do simulador w175: `sim-fidget-menu`,
+  `sim-fidget-bolha`, `sim-fidget-bolha-estourada`, `sim-fidget-apertar`
+  (careta), `sim-fidget-apertar-puto`, `sim-fidget-apertar-feliz`,
+  `sim-fidget-home` (+ `-redonda`). Overrides:
+  `JQ_SIM_PAGE=fidgets|bolha|apertar`,
+  `JQ_SIM_FIDGET=estourada|careta|puto|feliz`.
+- Limites honestos: sem som de pop ainda (núcleo emite o evento, falta
+  ligar no caminho de som do SDK); toque contínuo provado no simulador
+  (mouse), na placa depende do controlador touch da 1.75; fonte pixel
+  3x5 é mais grossa que a dos mockups; sem vibração (placa não tem
+  motor). Push pro GitHub só com o Ti mandando.
+
+## Fidgets V2 — spinner, violão, catraca (25/12/2026)
+
+Requisitos do Ti: "Spinner tem q ter inércia ser bem parecido com o
+real, corda de violão tem q ter efeito de vibração da corda, a catraca
+deve ser fluida e com boa sensação ao passar pelo pino" + "se estiver
+girando e colocar o dedo sobre ele, tem que parar igual ao real".
+
+- **Spinner**: arrastar impõe a velocidade do dedo (EMA), soltar mantém
+  girando com atrito viscoso lento (tau 14 s) + atrito seco pequeno —
+  flick forte gira muitos segundos e morre aos poucos. Dedo em cima
+  girando **freia com atrito forte** (tau ~150 ms: de 20 rad/s pra
+  <1 em ~0,5 s, avançando um pouco, sem tranco seco); arrastar junto
+  retoma acompanhando o dedo. Rastro fantasma pela velocidade,
+  rolamentos com bolinhas girando.
+- **Violão**: 6 cordas mi lá ré sol si mi (espessura decrescente),
+  toque direto ou cruzar a corda = pluck com força pela velocidade do
+  dedo; atravessar todas = rasqueado. Vibração visual amortecida
+  (fundamental + harmônico, barriga no meio, pontas presas, eco cinza,
+  tau ~0,85 s). Evento `JQ_FG_NOTE` + `notes_mask` + frequências reais
+  (`jq_string_freq_hz`) prontos pro som quando ligar no SDK. Correção
+  do Ti (25/12): cordas centradas (71..161, centro 116) sobre a boca
+  circular do violão (roseta em anéis, pestana/cavalete), sem doguinho.
+- **Catraca**: giro fluido seguindo o dedo, inércia curta (tau 1,6 s +
+  atrito dos dentes), 24 dentes com perfil de rampa/queda, lingueta
+  com mola que sobe a rampa e cai com snap/overshoot a cada dente
+  (evento `JQ_FG_TEC`, giro rápido vira `JQ_FG_BUZZ`), "TEC" +
+  faisquinhas no contato. Correção do Ti (25/12): sem doguinho nos
+  fidgets (menu, spinner, violão, catraca, bolha) — só a animação;
+  centro do spinner vira tampa de rolamento e o da catraca cubo com
+  raios. Exceção: Apertar o Juquinha, que é a própria face.
+- Menu Fidgets: os 5 ativos (saiu o "EM BREVE"). Timeout 2 min → AOD,
+  wake word/botão interrompem, voltar pra página Fidgets.
+- Testes novos em `tests/test_fidget.c`: flick + decaimento lento +
+  parada eventual, **freio do dedo** (não para seco, <1 rad/s em
+  ~0,5 s, retoma arrastando), rasqueado nas 6 cordas, onda com pontas
+  presas e amortecimento, tec por dente (~12 em meia volta), zumbido
+  e parada da catraca. Rodar com `-lm`.
+- Screenshots reais: `sim-fidget-menu`, `sim-fidget-spinner` (giro),
+  `sim-fidget-violao` (rasqueado vibrando), `sim-fidget-catraca` (tec)
+  (+ `-redonda`). Overrides: `JQ_SIM_PAGE=spinner|violao|catraca`,
+  `JQ_SIM_FIDGET=giro|corda|tec` (usar `JQ_SIM_ENV=dia` na captura pra
+  não esperar o curl do weather).
+- Limites honestos: sem som ainda (nota/tec são eventos do núcleo com
+  frequência/ritmo prontos; falta ligar no caminho de som do SDK);
+  toque contínuo provado no simulador, na placa depende do touch da
+  1.75; sem vibração (placa não tem motor) — a "sensação" é visual +
+  física. Push pro GitHub só com o Ti mandando.
+
+## Fidget bolinha solta (25/12/2026)
+
+Pedido do Ti: bolinha solta com sensor de movimento, batendo nos
+cantos da tela e rebatendo até perder a velocidade. Mockup primeiro
+(`../mockups-fidgets/09-bolinha.png`), aprovado o visual branco sobre
+preto sem doguinho.
+
+- Núcleo (`jq_ball_*`): física 2D em subpassos (bolinha rápida não
+  atravessa a parede), gravidade/inclinação via `jq_ball_set_tilt()`,
+  impulso via `jq_ball_shake()`, colisão com a arena circular,
+  restituição 0,82 + atrito de parede (forte no quique, quase livre
+  rolando encostada — senão para na rampa) + atrito de rolamento;
+  repouso só perto do ponto mais baixo, acorda ao inclinar. Rastro
+  fantasma amostrado a cada ~24 ms, evento `JQ_FG_BOUNCE` + impacto.
+- Simulador: arrastar inclina a "mesa" (gravidade segue o
+  deslocamento do dedo, soltar volta ao normal), arrastar
+  rápido/chacoalhar empurra a bolinha. Menu Fidgets em hexágono com
+  6 atalhos (bolinha embaixo, ícone arena+bolinha+rastro).
+- Screenshot real: `sim-fidget-bolinha` (rebatendo na borda com
+  rastro) e `sim-fidget-menu` novo (+ `-redonda`). Overrides:
+  `JQ_SIM_PAGE=bolinha`, `JQ_SIM_FIDGET=bolinha`.
+- Testes: queda com quique, nunca sai da arena, perde velocidade e
+  repousa no fundo, inclinação acorda e rola pro lado, chacoalhar
+  volta a quicar, arrastar inclina/soltar normaliza, quique devolve
+  menos velocidade que a chegada (energia).
+- Limite honesto: **na placa depende do IMU** da Waveshare 1.75
+  (acelerômetro/giroscópio na ficha) — confirmar com a placa na mão e
+  ligar a leitura em `jq_ball_set_tilt()`/`jq_ball_shake()`; até lá a
+  sensação real de inclinar o aparelho não está provada. Som do
+  quique ainda é evento do núcleo. Push só com o Ti mandando.
+
+## Fidget labirinto circular (25/12/2026)
+
+Pedido do Ti com foto de referência: anéis concêntricos luminosos sobre
+preto, bolinha rolando pelos corredores até o centro, inclinar move.
+Mockup primeiro (`../mockups-fidgets/10-labirinto.png`).
+
+- Núcleo (`jq_maze_*`): 5 paredes (82 fechada + 66/50/34/18 com
+  abertura), colisão radial + quina nas pontas da abertura, quique
+  curto, subpassos; centro = `JQ_FG_WIN` + comemoração 1,8 s + nível
+  e labirinto novo (variação por seed). Inclinação via
+  `jq_maze_set_tilt()`.
+- Simulador: arrastar inclina a mesa. Menu em grade 3+3+1, 7 atalhos.
+  Screenshot `sim-fidget-labirinto` (+ `-redonda`), menu novo.
+  Overrides: `JQ_SIM_PAGE=labirinto`, `JQ_SIM_FIDGET=labirinto`.
+- Testes: parede segura (não passa nem sai), abertura deixa passar,
+  inclinação move, centro comemora e gera variação.
+- Limite honesto: **na placa depende do IMU** da Waveshare 1.75 —
+  confirmar com a placa na mão. Push só com o Ti mandando.
+
+## Tela limpa + swipe voltar (25/12/2026, noite — pedido do Ti)
+
+- Dentro de cada fidget (e no menu): **sem hora, sem título, sem seta**
+  — só a animação centrada no aro (centro lógico 116,116; spinner,
+  catraca, bolinha e labirinto subiram do centro deslocado pelo
+  header, violão com boca centrada, face do Apertar centrada).
+  Saíram também contador da bolha e rótulo de nível do labirinto.
+- **Voltar = swipe esquerda→direita** a partir da borda esquerda
+  (detector testável `jq_swipe_back_*` no núcleo: começa a ≤40 do
+  aro, arrasta ≥64 pra direita, quase horizontal, ≤1,2 s; dispara
+  uma vez). Vale em todos os fidgets (→ menu), no menu e nas
+  subpáginas agenda/luzes/clima (→ Home). Começar na borda não
+  briga com arrastar do spinner/violão/bolinha/labirinto.
+- Testes de swipe em `tests/test_fidget.c` (dispara 1x, meio da tela
+  não volta, vertical/curto/esquerda/lento não voltam, soltar longe
+  completa). Screenshots refeitos de todos os fidgets + menu.
+- Labirinto + estes ajustes aguardam aprovação única do Ti pra push.
+
+## Fidget zíper (27/12/2026)
+
+Ti escolheu continuar o app no simulador; dos 6 fidgets novos do
+preview de 26/12 (molécula, balõezinhos, zíper, engrenagem,
+pontinhos, carinha), o zíper entrou primeiro por ser só toque (sem
+depender de IMU), tátil e anti-celular. Aguardando o julgamento dele
+no screenshot — favorito ainda não declarado.
+
+- Núcleo (`jq_zipper_*`): trilho vertical centrado no aro, cursor no
+  topo = fechado; **puxar pra baixo abre** (acima do cursor as fitas
+  se separam em V com os dentes presos nelas, abaixo os dentes
+  continuam intercalados), **pra cima fecha**. Pegar no cursor/
+  puxador ou no trilho arrasta relativo (offset guardado: nunca
+  teleporta), clamp nos extremos, evento `JQ_FG_ZIP` por dente
+  cruzado com contagem (`last_tec_count`/`tec_total`, 18 dentes de
+  fechado a aberto; ~4 puxadas cheias viram `JQ_FG_CALM`). Soltar
+  mantém a posição, só com assentamento curtinho (≤ meio dente,
+  ~80 ms) pro dente mais próximo.
+- Renderer v3: página do zíper branca em linha sobre preto AMOLED,
+  tela limpa (sem hora/título/seta), fitas com costura tracejada,
+  cursor com janela + argola + puxador com furo, risquinhos no tec
+  recente. Menu Fidgets com 8 atalhos (grade 3+3+2, labirinto e
+  zíper embaixo). Swipe voltar da borda esquerda continua com
+  prioridade e não briga com o arrastar (zona de pegar fica no
+  centro, longe da borda). Timeout 2 min → AOD, como os outros.
+- Testes novos em `tests/test_fidget.c`: pegar/arrastar relativo sem
+  teletransporte (trilho e puxador), toque longe não pega, clamp nos
+  dois extremos, fração de abertura, inverter direção fecha, tec por
+  dente com contagem nos dois sentidos, soltar mantém (assentamento
+  ≤ meio dente e para), swipe voltar não dispara arrastando no centro
+  e dispara da borda sem mexer no zíper.
+- Screenshots reais 466×466: `sim-fidget-ziper` (meio aberto) e
+  `sim-fidget-menu` novo com 8 itens (+ `-redonda`). Overrides:
+  `JQ_SIM_PAGE=ziper`, `JQ_SIM_FIDGET=ziper` (meio aberto).
+- Limites honestos: som do tec ainda é evento do núcleo
+  (`JQ_FG_ZIP` com contagem pronta; falta ligar no caminho de som do
+  SDK); toque contínuo provado só no simulador (mouse), na placa
+  depende do touch da 1.75; sem vibração (placa não tem motor) — a
+  sensação é visual + física. Não depende de IMU. Push pro GitHub só
+  com o Ti mandando.
+
+## Bolinha pegada e arremessada (27/12/2026)
+
+Pedido do Ti: arrastar a bolinha com o dedo e ela ficar batendo na
+tela com a inércia do arremesso, além do acelerômetro.
+
+- Tocar na bolinha (raio generoso de 32 lógicos, fora da faixa do
+  swipe voltar) **pega** ela: física pausa na mão, arrastar move com
+  offset (sem teletransporte), presa dentro da arena, anel externo
+  acende pra mostrar a pegada e o rastro acompanha.
+- **Soltar arremessa** com a velocidade do dedo (média móvel do
+  gesto): ela sai com inércia, bate na parede circular, rebate
+  perdendo energia e repousa no fundo, igual ao impulso do
+  chacoalhar. Segurar parado antes de soltar mata o embalo — solta
+  devagar e ela só cai com a gravidade.
+- Tocar longe da bolinha continua inclinando a "mesa" (simula o IMU
+  no simulador); na placa, a gravidade do acelerômetro fica valendo
+  durante e depois da pegada (soltar não reseta a inclinação).
+- Testes novos: pegar/arrastar sem inclinar, clamp na arena,
+  arremesso com velocidade e quique depois, soltar devagar só cai,
+  faixa do swipe voltar não pega. Screenshot real:
+  `sim-fidget-bolinha-pegada` (+ `-redonda`), override
+  `JQ_SIM_PAGE=bolinha JQ_SIM_FIDGET=pegada`.
+- Limites honestos: toque provado só no simulador; leitura real do
+  acelerômetro ainda depende da placa na mão. Push só com o Ti
+  mandando.
+
+## Visual traço branco no preto nos fidgets (27/12/2026)
+
+Ti mandou um reel de referência e pediu os fidgets nesse visual:
+branco puro sobre preto puro, traço fino/pontilhado, moldura circular
+fina perto da borda, sem cenário/cor/texto. Aplicado no renderer v3
+(só desenho; física/gestos intactos — bolinha com pegar/arremessar e
+zíper abrindo/fechando iguais):
+
+- Moldura circular fina (raio lógico 108) em todos os fidgets e no menu.
+- Bolha: só contorno fino + pontinho; estourada amarrotada em linha
+  fina com miolo pontilhado; sem sombra/brilho.
+- Apertar: face do Juquinha mantida reconhecível, só ganhou a moldura.
+- Spinner: sem órbita/faísca/preenchimento; contorno fino, rolamentos
+  em linha, bolinhas pontinhos, rastro só contorno esmaecido.
+- Violão: boca/roseta pontilhada em linha fina, cordas finas vibrando
+  com eco pontilhado, sem rótulo de nota.
+- Catraca: roda/cubo/lingueta só contorno fino, sem órbita nem "TEC".
+- Bolinha: arena e bolinha em linha fina + pontinho, rastro pontilhado
+  esmaecido, sem órbita/faísca/sombra; anel da pegada fino.
+- Labirinto: anéis finos sem glow, bolinha contorno + pontinho, sem
+  "CHEGOU!".
+- Zíper: igual à referência — duas fileiras de tracinhos em V acima do
+  cursor, intercalados abaixo, cursor quadradinho pequeno com
+  janelinha, argola e lingueta só em contorno; sem fita/costura/sombra.
+
+Screenshots reais 466×466: `sim-traco-{ziper,bolinha,spinner,bolha,
+violao,catraca,labirinto,apertar,fidgets}` (+ `-redonda`). Testes das
+3 suítes passando. Push pro GitHub só com o Ti mandando.
+
+## Tela toda, sem moldura (27/12/2026, julgamento do Ti)
+
+Ti julgou os screenshots do visual traço branco: "tela toda preenchida sem
+borda mediando". Moldura circular (raio 108) removida de todos os
+fidgets e do menu; cada fidget expandiu até a borda da tela redonda
+(branco puro/preto puro/traço fino mantidos; física/gestos iguais):
+
+- Bolinha: anel de arena sumiu; parede da física virou a própria
+  borda (raio 114), pegar/arremessar com inércia igual.
+- Labirinto: anéis 112/90/68/46/24; o externo não desenha (parede =
+  borda), corredores até a borda.
+- Zíper: trilho y14..182, 24 dentes, V mais aberto até as bordas,
+  cursor/puxador maiores.
+- Spinner: lóbulos a 68 do centro com raio 40 (extensão 108).
+- Violão: cordas x56..176, y24..208; boca raio 92, roseta pontilhada
+  raio 103; sem pestana/cavalete (formavam caixa).
+- Catraca: dentes até raio 102, cubo/raios maiores, lingueta no topo
+  encostando na borda.
+- Bolha: grade já encostava na borda; só saiu a moldura por cima.
+- Apertar: face ampliada 1.15x encostando nas bordas, balão "ô, sô!"
+  reposicionado pra não cortar; reconhecível.
+- Menu: ícones espalhados até a borda, círculos raio 23, sem moldura.
+
+Screenshots reais 466×466: `sim-traco2-{ziper,bolinha,bolha,fidgets,
+spinner,violao,catraca,labirinto,apertar}` (+ `-redonda`). Testes das
+3 suítes passando (números do zíper/violão no teste ajustados à nova
+geometria). Push pro GitHub só com o Ti mandando.
+
+## Efeitos de impacto/estouro + catraca em traço branco (27/12/2026, julgamento do Ti)
+
+Ti: "A bolinha qnd bate nas paredes da um efeito, o das bolhas tem
+mais efeito qnd estoura bolas não eh só bolha cheia e bolha vazia, a
+catraca quero bem semelhante à da referência". Branco/preto/traço fino e
+tela toda sem moldura mantidos; física aprovada intacta:
+
+- Bolinha: no quique, squash elástico (achata contra a parede,
+  estica de lado, rebound de mola), flash em arco no trecho da
+  borda do contato, anel de choque e partículas em leque voando pra
+  dentro — tudo proporcional à força (`last_impact` + normal da
+  parede guardada no núcleo, `impact_nx/ny`), ~460 ms.
+- Bolhas: estouro animado de 460 ms por bolha (relógio próprio,
+  arrastar anima em sequência): afunda/amassa com miolo encolhendo,
+  anel de choque expandindo, 10 partículas radiais caindo com
+  gravidade, amarrotada nascendo por baixo. Reinflar virou elástico
+  de 520 ms com overshoot (ease-out-back) e pontinho voltando.
+- Catraca: simplificada pro essencial em traço branco — dente de serra
+  (rampa longa + queda seca, ponta raio 107), um anel interno,
+  cubo pequeno com ponto, lingueta simples com pivô em (196,44)
+  toda dentro da tela (antes cortava na borda); saíram raios,
+  pontinhos e anéis extras. Ícone do menu acompanhou.
+
+Screenshots reais: `sim-traco3-bolinha` (impacto) + `bolinha2`,
+`sim-traco3-bolha/bolha2/bolha3` (sequência do estouro),
+`sim-traco3-catraca` (+ `-redonda`). Testes das 3 suítes passando
+(teste do reinflar ajustado pros 520 ms + assert da normal de
+impacto). Push pro GitHub só com o Ti mandando.
+
+## Traço branco: som, carinha, Newton, bolhas livres, dino (27/12/2026)
+
+Ti: "Implemente fiel ao desenho dele, não quero parecido, quero
+igual o desenho e o efeito do fidget". Implementados os 5 itens
+priorizados do catálogo local de referência, branco puro/preto puro/traço
+fino, tela toda sem moldura, física aprovada intacta:
+
+- **Som fiel** (`include/fidget_sound.h`, `src/fidget_sound.c`):
+  síntese PCM int16 mono 16 kHz determinística, clique seco ASMR
+  por evento, sem melodia. TEC 12 ms (ruído em banda + ressonância
+  2,8 kHz), ZIP 8 ms/3,6 kHz, POP 45 ms (pitch 900→300 Hz),
+  BOUNCE 20 ms/1,6 kHz com amplitude pela força, CLICK 6 ms,
+  BUZZ trem de tecs a ~90 Hz/120 ms, NOTE corda dedilhada 900 ms
+  na frequência real, WIN dois pops ascendentes 140 ms. Renderer
+  drena os eventos do tick/toque e sintetiza; saída via hook fraco
+  `juquinha_fidget_sound_pcm` (placa: ligar no `muse_audio_write`;
+  simulador ainda sem saída de áudio ligada). WAVs de demonstração
+  em `som-demo/` pra ouvir. Teste: `tests/test_fidget_sound.c`
+  (98 checks).
+- **Carinha branca** (página FIDGETS = idle): dois olhos ovais
+  grandes preenchidos + boquinha curva, olhos seguem o dedo,
+  pisca, toque curto cicla expressões (feliz, surpresa, brava,
+  estrela, coração), toque longo abre o **menu de ícones** 4x3
+  (12 fidgets). Swipe voltar: fidget → menu → carinha → home.
+- **Pêndulo de Newton**: 5 bolinhas brancas preenchidas penduradas
+  por linhas finas do topo, colisão elástica entre vizinhas (uma
+  entra, uma sai do outro lado), tec seco na batida proporcional
+  à força, arrastar bolinha e soltar relança.
+- **Bolhas livres flutuantes**: 14 círculos de contorno fino
+  subindo e balançando, toque estoura (anel + partículas), outra
+  nasce embaixo. Além do pop-it em grade, que ficou.
+- **Figurinha sobre o disco** (frame DhWTjRmhsWq): estrelas
+  esparsas, disco azul-acinzentado escuro preenchido na metade
+  inferior (~48% da tela), contorno branco fino, 24 ticks por
+  dentro da borda girando junto, saliência branca girando com o
+  disco, dinossaurinho branco preenchido andando sobre a
+  circunferência (passinhos + balancinho). Girar com o dedo roda
+  com inércia curta e tec a cada tick (zumbido se rápido).
+
+Overrides: `JQ_SIM_PAGE=carinha|menu|newton|bolhas|dino`,
+`JQ_SIM_FIDGET=carinha|newton|bolhas|dino`. Screenshots reais
+466×466: `sim-traco4-{carinha,menu,newton,bolhas,dino}` (+
+`-redonda`; painel captura 412×412, resize como nas rodadas
+anteriores). Testes: 3 suítes + som passando. Push pro GitHub só
+com o Ti mandando.
+
+Assumido por falta de frame (conferir julgando os screenshots):
+movimento do disco do dino (catraca com tec por tick), bolinhas
+do Newton preenchidas, amplitude do Newton contida pra caber na
+tela redonda, parâmetros exatos dos sons (reels só dizem clique
+seco ASMR). Faltam do catálogo: linhas com pontinhos, pontinhos
+que se juntam, círculos concêntricos, vidro rachando, molécula,
+engrenagem livre, mola, loading spinner, balõezinhos, flor,
+grade/slider, perninhas/criar por voz, timer.

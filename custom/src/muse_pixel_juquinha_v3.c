@@ -1,0 +1,2019 @@
+/* Juquinha v3 — grillme rodada 2 do Ti (25/12/2026).
+ * - Cenario acompanha o externo: Home dia/noite/chuva (arte v3, sem placas
+ *   estaticas), chuva e vaga-lumes animados por codigo.
+ * - Relogio/legenda REAIS em overlay desenhado por codigo (fonte pixel 3x5):
+ *   hora do sistema (simulador: relogio do host; placa: RTC/NTP depois).
+ * - Navegacao por ATALHOS tocaveis vaga-lume na Home (Agenda/Luzes/Clima),
+ *   voltar no canto das subpaginas, lua = AOD. Swipe vertical vira reserva.
+ * - AOD: preto AMOLED, so a face + relogio ambar, expressao por emocao/hora,
+ *   anti burn-in do nucleo, transicao fade+zoom ao acionar. No simulador:
+ *   tecla S (sleep) ou F7 (off) entra no AOD; toque/clique sai. Na placa:
+ *   botao fisico (mode OFF) / toque na lua.
+ * Overrides de simulador (screenshots deterministicas, sem efeito na placa):
+ *   JQ_SIM_PAGE=home|escuta|respondendo|agenda|luzes|clima|aod
+ *   JQ_SIM_ENV=dia|noite|chuva   JQ_SIM_TIME=HH:MM
+ *   JQ_SIM_CAPTION="texto"       JQ_SIM_AOD_ANIM=0..1 (progresso transicao)
+ *   JQ_SIM_WEATHER_FILE=arquivo.json (em vez de buscar Open-Meteo)
+ * Weather (25/12/2026): Open-Meteo via modulo weather.c (cache
+ * 15 min, fallback offline). Desktop busca com curl; na placa a busca e
+ * esp_http_client HTTPS alimentando o mesmo cache (docs/weather.md).
+ * Chuva real liga a variante chuva da Home; Clima mostra dado real.
+ * Fidgets V1 (25/12/2026, mockups aprovados): pagina Fidgets (menu v2,
+ * bolha+apertar ativos, spinner/violao/catraca em breve), bolha pra
+ * estourar e apertar o Juquinha em branco sobre preto AMOLED. Toque
+ * completo pressionar/arrastar/soltar (juquinha_ui_touch); wake word e
+ * botao interrompem via mode; 2 min sem tocar cai pro AOD.
+ *   JQ_SIM_PAGE=fidgets|bolha|apertar|spinner|violao|catraca
+ *   JQ_SIM_FIDGET=estourada|careta|puto|feliz|giro|corda|tec
+ * Fidgets V2 (25/12/2026, requisitos do Ti): spinner com inercia real
+ * e freio do dedo, corda de violao vibrando (rasqueado, notas mi..mi),
+ * catraca fluida com lingueta de mola e tec por dente. Os 5 ativos.
+ * Correcao do Ti (25/12): sem doguinho nas telas de fidget, so a
+ * animacao (excecao: Apertar, que e a face); violao com cordas
+ * centradas sobre a boca circular.
+ * Bolinha solta (25/12, pedido do Ti): fisica 2D, bate na borda circular
+ * rebatendo e perdendo velocidade ate repousar no fundo. No simulador
+ * arrastar inclina a mesa e chacoalhar da impulso; na placa a gravidade
+ * vem do IMU da Waveshare 1.75 (confirmar com a placa na mao).
+ *   JQ_SIM_PAGE=bolinha  JQ_SIM_FIDGET=bolinha (em acao p/ screenshot)
+ * Labirinto circular (25/12, ideia da foto de referência): aneis concentricos
+ * com abertura, bolinha rolando pelos corredores ate o centro; inclinar
+ * move (IMU na placa, arrastar simula), chegou comemora e gera variacao.
+ *   JQ_SIM_PAGE=labirinto  JQ_SIM_FIDGET=labirinto (bolinha no corredor)
+ * Ajustes do Ti (25/12, noite): dentro de cada fidget sem hora, sem
+ * titulo e sem seta — tela limpa, animacao centrada no aro (116,116).
+ * Voltar = swipe esquerda->direita da borda, em todos os fidgets,
+ * no menu e nas subpaginas (agenda/luzes/clima).
+ * Ziper (27/12/2026): puxar o cursor pra baixo abre em V acima dele
+ * (dentes intercalados abaixo), pra cima fecha; tec por dente no
+ * nucleo. So toque, sem IMU. Menu Fidgets com 8 atalhos (3+3+2).
+ *   JQ_SIM_PAGE=ziper  JQ_SIM_FIDGET=ziper (meio aberto p/ screenshot)
+ * Visual traco branco no preto (27/12/2026, pedido do Ti):
+ * fidgets de traco em branco puro sobre preto puro,
+ * linha fina/pontilhada, tela redonda TODA preenchida SEM moldura
+ * nem borda mediando (Ti, 27/12: "tela toda preenchida sem borda"), sem
+ * preenchimento cinza, brilho, faisca decorativa nem texto. Fisica e
+ * gestos intactos. Excecao: Apertar mantem a face do Juquinha
+ * reconhecivel, tambem sem moldura e preenchendo a tela.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include "muse_pixel.h"
+#include "juquinha.h"
+#include "weather.h"
+#include "fidget.h"
+#include "fidget_sound.h"
+#include "juquinha_art_v2.h"   /* sprite + escuta/respondendo */
+#include "juquinha_art_v3.h"   /* home dia/noite/chuva, clima, agenda, luzes */
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <stdio.h>
+#include <math.h>
+
+enum { PAGE_HOME = 0, PAGE_ESCUTA, PAGE_RESPONDENDO, PAGE_AGENDA,
+       PAGE_LUZES, PAGE_CLIMA, PAGE_FIDGETS, PAGE_BOLHA, PAGE_APERTAR,
+       PAGE_SPINNER, PAGE_VIOLAO, PAGE_CATRACA, PAGE_BOLINHA, PAGE_LABIRINTO,
+       PAGE_ZIPER, PAGE_MENU, PAGE_NEWTON, PAGE_BOLHAS, PAGE_DINO,
+       PAGE_AOD, PAGE_COUNT };
+enum { ENV_DIA = 0, ENV_NOITE, ENV_CHUVA };
+enum { D_NEUTRO, D_FELIZ, D_PISCANDO, D_OUVINDO, D_FALA0, D_FALA1, D_FALA2,
+       D_FALA3, D_PUTO, D_SARCASTICO, D_CHORO, D_SONO, D_COUNT };
+static const uint8_t *const DOG_PIX[D_COUNT] = {
+    jq_dog_neutro, jq_dog_feliz, jq_dog_piscando, jq_dog_ouvindo,
+    jq_dog_fala0, jq_dog_fala1, jq_dog_fala2, jq_dog_fala3,
+    jq_dog_puto, jq_dog_sarcastico, jq_dog_choro, jq_dog_sono };
+static const uint16_t *const DOG_PAL[D_COUNT] = {
+    jq_dog_neutro_pal, jq_dog_feliz_pal, jq_dog_piscando_pal, jq_dog_ouvindo_pal,
+    jq_dog_fala0_pal, jq_dog_fala1_pal, jq_dog_fala2_pal, jq_dog_fala3_pal,
+    jq_dog_puto_pal, jq_dog_sarcastico_pal, jq_dog_choro_pal, jq_dog_sono_pal };
+
+static jq_state_t s_jq;
+static jq_lipsync_t s_ls;
+static int s_init, s_size = 466, s_page = PAGE_HOME, s_env = ENV_DIA;
+static int s_dog, s_bob, s_hour = 10, s_min;
+static float s_t, s_aod_start = -10.0f, s_home_fade_start = -10.0f;
+static muse_mode_t s_last_mode = MUSE_MODE_BOOT;
+static float s_last_t;
+static jq_fidgets_t s_fg;
+#define FG_EPOCH_MS 100000u
+static uint32_t fg_now_ms(void) { return FG_EPOCH_MS + (uint32_t)(s_t * 1000.0f); }
+static float s_last_touch_up_t = -10.0f;
+static char s_caption[40] = "PODE DEIXAR COMIGO";
+
+static const struct { int x, y, scale_pct; } PLACE[PAGE_COUNT] = {
+    { 59, 80, 82 }, { 36, 76, 88 }, { 20, 78, 92 }, { 6, 96, 80 },
+    { 88, 98, 80 }, { 6, 98, 80 }, { 0, 0, 100 }, { 0, 0, 100 },
+    { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
+    { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
+    { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
+};
+
+/* atalhos vaga-lume da Home (centros logicos 233) + lua do AOD */
+static const struct { int x, y, page; const char *label; } SHORTCUTS[4] = {
+    { 44, 188, PAGE_AGENDA, "AGENDA" },
+    { 88, 198, PAGE_LUZES, "LUZES" },
+    { 132, 198, PAGE_CLIMA, "CLIMA" },
+    { 178, 188, PAGE_FIDGETS, "FIDGETS" },
+};
+#define MOON_X 204
+#define MOON_Y 30
+#define BACK_X 28
+#define BACK_Y 30
+
+static uint16_t rgb565(int r, int g, int b) {
+    return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+static uint16_t dim565(uint16_t c, int pct) {
+    int r = ((c >> 11) & 31) * pct / 100, g = ((c >> 5) & 63) * pct / 100,
+        b = (c & 31) * pct / 100;
+    return (uint16_t)((r << 11) | (g << 5) | b);
+}
+static uint16_t blend565(uint16_t a, uint16_t b, int pct_b) {
+    int r = (((a >> 11) & 31) * (100 - pct_b) + ((b >> 11) & 31) * pct_b) / 100;
+    int g = (((a >> 5) & 63) * (100 - pct_b) + ((b >> 5) & 63) * pct_b) / 100;
+    int bl = ((a & 31) * (100 - pct_b) + (b & 31) * pct_b) / 100;
+    return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
+/* ---------- fonte pixel 3x5 (overlay relogio/legenda/rotulos) ---------- */
+static const char *glyph(char c) {
+    switch (c) {
+    case '0': return "### # # # # # # ###";
+    case '1': return " #  ##   #   #  ###";
+    case '2': return "##    #  #  #   ###";
+    case '3': return "##    #  #    # ## ";
+    case '4': return "# # # # ###   #   #";
+    case '5': return "### #   ##    # ## ";
+    case '6': return " #  #   ##  # #  # ";
+    case '7': return "###   #  #   #   # ";
+    case '8': return " #  # #  #  # #  # ";
+    case '9': return " #  # #  ##   #  # ";
+    case ':': return "     #       #     ";
+    case 'A': return " #  # # ### # # # #";
+    case 'B': return "##  # # ##  # # ## ";
+    case 'C': return " ## #   #   #    ##";
+    case 'F': return "### #   ##  #   #   ";
+    case 'D': return "##  # # # # # # ## ";
+    case 'E': return "### #   ##  #   ###";
+    case 'G': return " ## #   # # # #  ##";
+    case 'H': return "# # # # ### # # # #";
+    case 'I': return "###  #   #   #  ###";
+    case 'J': return "  #   #   # # #  # ";
+    case 'K': return "# # # # ##  # # # #";
+    case 'L': return "#   #   #   #   ###";
+    case 'M': return "# # ### ### # # # #";
+    case 'N': return "# # ### ### # # # #";
+    case 'O': return " #  # # # # # #  # ";
+    case 'P': return "##  # # ##  #   #  ";
+    case 'Q': return " #  # # # # ##   ##";
+    case 'R': return "##  # # ##  # # # #";
+    case 'S': return " ## #    #    # ## ";
+    case 'T': return "###  #   #   #   # ";
+    case 'U': return "# # # # # # # #  # ";
+    case 'V': return "# # # # # # # #  # ";
+    case 'W': return "# # # # ### ### # #";
+    case 'X': return "# # # #  #  # # # #";
+    case 'Y': return "# # # #  #   #   # ";
+    case 'Z': return "###   #  #  #   ###";
+    case '.': return "               #   ";
+    case '!': return " #   #   #       # ";
+    case '%': return "# #   #  #  #   # #";
+    case '-': return "       ###         ";
+    case ',': return "              #  # ";
+    case '^': return " #  # #            ";
+    case '<': return "  #  #   #     #    #"; /* placeholder, voltar usa desenho */
+    default:  return "                   ";
+    }
+}
+/* texto centrado em (cx, y); scale = px logicos por pixel da fonte */
+static int text_hit(const char *s, int cx, int y, int scale, int lx, int ly) {
+    int n = (int)strlen(s), w = n * 4 * scale - scale;
+    int x0 = cx - w / 2;
+    if (lx < x0 || lx >= x0 + w || ly < y || ly >= y + 5 * scale) return 0;
+    int ci = (lx - x0) / (4 * scale), gx = ((lx - x0) % (4 * scale)) / scale;
+    int gy = (ly - y) / scale;
+    if (gx > 2) return 0;
+    return glyph(s[ci])[gy * 4 + gx] == '#';
+}
+
+/* ---------- weather Open-Meteo (cache 15 min, fallback offline) ---------- */
+static jq_weather_cache_t s_wx_cache;
+static jq_weather_t s_wx;
+static int s_wx_ok, s_wx_stale;
+static void weather_refresh(void) {
+    uint32_t now = (uint32_t)time(NULL);
+    if (!jq_weather_cache_due(&s_wx_cache, now)) {
+        s_wx_ok = jq_weather_cache_get(&s_wx_cache, now, &s_wx, &s_wx_stale);
+        return;
+    }
+#if !defined(ESP_PLATFORM)
+    /* Desktop/simulador: curl. Na placa: esp_http_client (docs/weather.md)
+     * alimenta o mesmo cache; aqui sem rede cai no ultimo dado bom. */
+    char buf[4096];
+    size_t n = 0;
+    const char *file = getenv("JQ_SIM_WEATHER_FILE");
+    FILE *f = file ? fopen(file, "r") : NULL;
+    if (!f && !file) {
+        char cmd[640];
+        snprintf(cmd, sizeof(cmd), "curl -s --max-time 8 '%s' 2>/dev/null",
+                 JQ_WEATHER_URL);
+        f = popen(cmd, "r");
+        if (f) { n = fread(buf, 1, sizeof(buf) - 1, f); pclose(f); f = NULL; }
+    }
+    if (f) { n = fread(buf, 1, sizeof(buf) - 1, f); fclose(f); }
+    buf[n] = 0;
+    jq_weather_t w;
+    if (n && jq_weather_parse(buf, n, now, &w))
+        jq_weather_cache_store(&s_wx_cache, &w);
+#endif
+    s_wx_ok = jq_weather_cache_get(&s_wx_cache, now, &s_wx, &s_wx_stale);
+}
+
+static void read_clock(void) {
+    const char *e = getenv("JQ_SIM_TIME");
+    if (e && strlen(e) >= 5) { s_hour = atoi(e); s_min = atoi(e + 3); return; }
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    if (tm) { s_hour = tm->tm_hour; s_min = tm->tm_min; }
+}
+static void pick_env(void) {
+    const char *e = getenv("JQ_SIM_ENV");
+    if (e) {
+        s_env = !strcmp(e, "noite") ? ENV_NOITE : !strcmp(e, "chuva") ? ENV_CHUVA : ENV_DIA;
+        return;
+    }
+    weather_refresh();
+    if (s_wx_ok && s_wx.raining) { s_env = ENV_CHUVA; return; }
+    if (s_wx_ok && s_wx.is_day >= 0) {
+        s_env = s_wx.is_day ? ENV_DIA : ENV_NOITE; return;
+    }
+    s_env = (s_hour >= 6 && s_hour < 18) ? ENV_DIA : ENV_NOITE;
+}
+static void goto_page(int page) {
+    if (page == PAGE_AOD && s_page != PAGE_AOD) s_aod_start = s_t;
+    if (s_page == PAGE_AOD && page != PAGE_AOD) s_home_fade_start = s_t;
+    s_page = page;
+    jq_goto(&s_jq, page == PAGE_HOME ? JQ_SCREEN_HOME
+                 : page == PAGE_ESCUTA ? JQ_SCREEN_LISTEN
+                 : page == PAGE_RESPONDENDO ? JQ_SCREEN_SPEAKING
+                 : page == PAGE_AGENDA ? JQ_SCREEN_AGENDA
+                 : page == PAGE_LUZES ? JQ_SCREEN_LIGHTS
+                 : page == PAGE_CLIMA ? JQ_SCREEN_WEATHER
+                 : page == PAGE_FIDGETS ? JQ_SCREEN_NAV
+                 : page == PAGE_AOD ? JQ_SCREEN_AOD : JQ_SCREEN_HOME);
+}
+static void ensure_init(void) {
+    if (s_init) return;
+    read_clock(); pick_env();
+    jq_init(&s_jq, s_hour); jq_lipsync_init(&s_ls); s_init = 1;
+    jq_fidgets_init(&s_fg);
+    s_fg.last_touch_ms = FG_EPOCH_MS;
+    { const char *fg = getenv("JQ_SIM_FIDGET");
+      if (fg && !strcmp(fg, "estourada")) jq_bubble_reset(&s_fg, 1, FG_EPOCH_MS);
+      if (fg && (!strcmp(fg, "careta") || !strcmp(fg, "puto"))) {
+          jq_squeeze_touch(&s_fg, JQ_TOUCH_DOWN, 168, 138, FG_EPOCH_MS);
+          s_fg.squeeze.amount = 0.95f;
+          if (!strcmp(fg, "puto")) {
+              s_fg.squeeze.irritation = 0.95f; s_fg.squeeze.mood = JQ_SQ_ANGRY;
+          }
+          s_fg.squeeze.mood_until_ms = FG_EPOCH_MS + 600000;
+      }
+      if (fg && !strcmp(fg, "giro")) { /* spinner em acao p/ screenshot */
+          s_fg.spinner.angle = -0.9f; s_fg.spinner.vel = 19.0f;
+      }
+      if (fg && !strcmp(fg, "corda")) { /* rasqueado vibrando */
+          jq_guitar_touch(&s_fg, JQ_TOUCH_DOWN, 50, 120, FG_EPOCH_MS);
+          jq_guitar_touch(&s_fg, JQ_TOUCH_MOVE, 185, 120, FG_EPOCH_MS + 130);
+          jq_guitar_touch(&s_fg, JQ_TOUCH_UP, 185, 120, FG_EPOCH_MS + 140);
+          for (int i = 0; i < JQ_STRING_COUNT; i++)
+              s_fg.guitar.strings[i].phase = 1.1f + i * 0.35f;
+      }
+      if (fg && !strcmp(fg, "tec")) { /* catraca girando, lingueta no dente */
+          s_fg.ratchet.angle = 0.42f; s_fg.ratchet.vel = 9.0f;
+          s_fg.ratchet.pawl_lift = 0.82f;
+          s_fg.ratchet.last_tec_ms = FG_EPOCH_MS;
+          s_fg.ratchet.tec_total = 37;
+      }
+      if (fg && !strcmp(fg, "bolinha")) { /* rebatendo na borda, rastro */
+          /* encostada na parede no instante do impacto (efeito) */
+          s_fg.ball.impact_nx = 0.88f; s_fg.ball.impact_ny = -0.475f;
+          s_fg.ball.x = JQ_BALL_CX + 0.88f * (JQ_BALL_ARENA_R - JQ_BALL_R);
+          s_fg.ball.y = JQ_BALL_CY - 0.475f * (JQ_BALL_ARENA_R - JQ_BALL_R);
+          s_fg.ball.vx = -185.0f; s_fg.ball.vy = 95.0f;
+          s_fg.ball.bounce_total = 7;
+          s_fg.ball.last_bounce_ms = FG_EPOCH_MS;
+          s_fg.ball.last_impact = 0.9f;
+          /* rastro em arco dentro da arena (mockup 09) */
+          for (int i = 0; i < JQ_BALL_TRAIL; i++) {
+              float age = (float)(JQ_BALL_TRAIL - 1 - i);
+              float a = -0.85f + age * 0.11f;
+              float r = 92.0f - age * 0.9f;
+              s_fg.ball.trail_x[i] = JQ_BALL_CX + cosf(a) * r;
+              s_fg.ball.trail_y[i] = JQ_BALL_CY + sinf(a) * r;
+          }
+          s_fg.ball.trail_head = JQ_BALL_TRAIL - 1;
+          s_fg.ball.trail_ms = FG_EPOCH_MS;
+      }
+      if (fg && !strcmp(fg, "pegada")) { /* bolinha pegada, arrastando */
+          s_fg.ball.x = JQ_BALL_CX; s_fg.ball.y = JQ_BALL_CY;
+          s_fg.ball.vx = s_fg.ball.vy = 0.0f;
+          jq_ball_touch(&s_fg, JQ_TOUCH_DOWN, 116, 116, FG_EPOCH_MS);
+          jq_ball_touch(&s_fg, JQ_TOUCH_MOVE, 150, 92, FG_EPOCH_MS + 60);
+          for (int i = 0; i < JQ_BALL_TRAIL; i++) {
+              float age = (float)(JQ_BALL_TRAIL - 1 - i);
+              s_fg.ball.trail_x[i] = s_fg.ball.x - age * 3.4f;
+              s_fg.ball.trail_y[i] = s_fg.ball.y + age * 2.4f;
+          }
+          s_fg.ball.trail_head = JQ_BALL_TRAIL - 1;
+          s_fg.ball.trail_ms = FG_EPOCH_MS;
+      }
+      if (fg && !strcmp(fg, "labirinto")) { /* bolinha no 2o corredor */
+          float a = 2.35f, r = 58.0f;
+          s_fg.maze.x = JQ_MAZE_CX + cosf(a) * r;
+          s_fg.maze.y = JQ_MAZE_CY + sinf(a) * r;
+          s_fg.maze.vx = -sinf(a) * 120.0f;
+          s_fg.maze.vy = cosf(a) * 120.0f;
+          s_fg.maze.level = 1;
+      }
+      if (fg && !strcmp(fg, "ziper")) { /* meio aberto p/ screenshot */
+          jq_zipper_reset(&s_fg, 0.5f);
+          s_fg.zipper.tec_total = 9;
+          s_fg.zipper.last_tec_ms = FG_EPOCH_MS;
+          s_fg.zipper.last_dir = 1;
+      }
+      if (fg && !strcmp(fg, "carinha")) { /* carinha surpresa, olhando p/ lado */
+          s_fg.face.expr = JQ_FACE_SURPRISED;
+          s_fg.face.gaze_x = 0.7f; s_fg.face.gaze_y = -0.3f;
+      }
+      if (fg && !strcmp(fg, "newton")) { /* ponta levantada (reset) + tec */
+          jq_newton_reset(&s_fg);
+          s_fg.newton.tec_total = 12;
+          s_fg.newton.last_tec_ms = FG_EPOCH_MS;
+          s_fg.newton.last_impact = 0.8f;
+      }
+      if (fg && !strcmp(fg, "bolhas")) { /* uma estourando no meio */
+          s_fg.freebubbles.bubbles[3].x = 116.0f;
+          s_fg.freebubbles.bubbles[3].y = 110.0f;
+          s_fg.freebubbles.bubbles[3].r = 24.0f;
+          s_fg.freebubbles.bubbles[3].state = 1;
+          s_fg.freebubbles.bubbles[3].since_ms = FG_EPOCH_MS - 150;
+          s_fg.freebubbles.popped_total = 5;
+      }
+      if (fg && !strcmp(fg, "dino")) { /* disco girado, dino andando */
+          s_fg.dino.angle = 0.7f;
+          s_fg.dino.walk_phase = 2.2f;
+          s_fg.dino.tec_total = 18;
+          s_fg.dino.last_tec_ms = FG_EPOCH_MS;
+      }
+      if (fg && !strcmp(fg, "feliz")) {
+          s_fg.squeeze.mood = JQ_SQ_HAPPY;
+          s_fg.squeeze.mood_until_ms = FG_EPOCH_MS + 600000;
+      }
+    }
+    const char *cap = getenv("JQ_SIM_CAPTION");
+    if (cap) { strncpy(s_caption, cap, sizeof(s_caption) - 1); }
+    const char *pg = getenv("JQ_SIM_PAGE");
+    if (pg) {
+        int p = !strcmp(pg, "escuta") ? PAGE_ESCUTA
+              : !strcmp(pg, "respondendo") ? PAGE_RESPONDENDO
+              : !strcmp(pg, "agenda") ? PAGE_AGENDA
+              : !strcmp(pg, "luzes") ? PAGE_LUZES
+              : !strcmp(pg, "clima") ? PAGE_CLIMA
+              : !strcmp(pg, "fidgets") ? PAGE_FIDGETS
+              : !strcmp(pg, "bolha") ? PAGE_BOLHA
+              : !strcmp(pg, "apertar") ? PAGE_APERTAR
+              : !strcmp(pg, "spinner") ? PAGE_SPINNER
+              : !strcmp(pg, "violao") ? PAGE_VIOLAO
+              : !strcmp(pg, "catraca") ? PAGE_CATRACA
+              : !strcmp(pg, "bolinha") ? PAGE_BOLINHA
+              : !strcmp(pg, "labirinto") ? PAGE_LABIRINTO
+              : !strcmp(pg, "ziper") ? PAGE_ZIPER
+              : !strcmp(pg, "menu") ? PAGE_MENU
+              : !strcmp(pg, "carinha") ? PAGE_FIDGETS
+              : !strcmp(pg, "newton") ? PAGE_NEWTON
+              : !strcmp(pg, "bolhas") ? PAGE_BOLHAS
+              : !strcmp(pg, "dino") ? PAGE_DINO
+              : !strcmp(pg, "aod") ? PAGE_AOD : PAGE_HOME;
+        goto_page(p);
+        const char *anim = getenv("JQ_SIM_AOD_ANIM");
+        s_aod_start = anim ? -0.6f * (float)atof(anim) : -10.0f;
+    }
+}
+
+uint32_t muse_pixel_accent(muse_mode_t mode) {
+    switch (mode) {
+    case MUSE_MODE_LISTENING: return 0x5cb8ff;
+    case MUSE_MODE_SPEAKING: return 0x6ff0bf;
+    case MUSE_MODE_THINKING: return 0xe07bff;
+    case MUSE_MODE_ERROR: return 0xff5c5c;
+    default: return 0xf0a848;
+    }
+}
+uint32_t muse_pixel_working_accent(void) { return 0xffb54d; }
+void muse_pixel_set_background(uint32_t rgb) { (void)rgb; }
+void muse_pixel_set_size(int px) { s_size = px > MUSE_PIXEL_MAX_PX ? MUSE_PIXEL_MAX_PX : px; }
+
+/* Reserva: swipe vertical circula as telas de conversa (atalho e o caminho). */
+void juquinha_ui_swipe(int dir) {
+    ensure_init();
+    static const int ring[3] = { PAGE_HOME, PAGE_ESCUTA, PAGE_RESPONDENDO };
+    int cur = s_page == PAGE_ESCUTA ? 1 : s_page == PAGE_RESPONDENDO ? 2 : 0;
+    goto_page(ring[(cur + dir + 3) % 3]);
+}
+
+/* Toque completo (fidgets V1): pressionar/arrastar/soltar em coordenadas
+ * de tela 0..466. Wake word/botao interrompem via mode (render). */
+__attribute__((weak)) void juquinha_fidget_sound_pcm(const int16_t *pcm,
+                                                     int frames,
+                                                     int sample_rate) {
+    (void)pcm; (void)frames; (void)sample_rate;
+}
+static void fg_personality(int ev) {
+    if (ev & (JQ_FG_PET | JQ_FG_CALM)) jq_event(&s_jq, JQ_EV_PET, 0);
+    if (ev & JQ_FG_ANGRY) jq_event(&s_jq, JQ_EV_SCOLD, 0);
+}
+static jq_swipe_back_t s_swipe; /* swipe esquerda->direita = voltar */
+/* menu de icones: grade 4x3, 12 fidgets. A pagina
+ * FIDGETS e a carinha (idle); toque nela abre este menu. */
+static const struct { int x, y, page; } FG_MENU[12] = {
+    { 50, 54, PAGE_BOLHA }, { 94, 54, PAGE_APERTAR },
+    { 138, 54, PAGE_SPINNER }, { 182, 54, PAGE_CATRACA },
+    { 50, 116, PAGE_VIOLAO }, { 94, 116, PAGE_BOLINHA },
+    { 138, 116, PAGE_LABIRINTO }, { 182, 116, PAGE_ZIPER },
+    { 50, 178, PAGE_NEWTON }, { 94, 178, PAGE_BOLHAS },
+    { 138, 178, PAGE_DINO }, { 182, 178, PAGE_FIDGETS },
+};
+void juquinha_ui_touch(int phase, int sx, int sy) {
+    ensure_init();
+    int lx = sx * JQ_ART_W / 466, ly = sy * JQ_ART_W / 466;
+    uint32_t now = fg_now_ms();
+    s_fg.last_touch_ms = now;
+    if (phase == 2) s_last_touch_up_t = s_t;
+    if (s_page == PAGE_AOD) {
+        if (phase == 0) goto_page(PAGE_HOME);
+        return;
+    }
+    /* swipe voltar (Ti, 25/12): fidget -> menu; menu/subpagina -> home.
+     * Comeca na borda esquerda, nao briga com o arrastar dos fidgets. */
+    if (s_page >= PAGE_AGENDA && s_page <= PAGE_DINO) {
+        if (jq_swipe_back_touch(&s_swipe, (jq_touch_phase_t)phase, lx, ly, now)) {
+            /* fidget -> menu de icones; menu -> carinha; carinha -> home */
+            goto_page(s_page == PAGE_MENU ? PAGE_FIDGETS
+                      : s_page >= PAGE_BOLHA ? PAGE_MENU : PAGE_HOME);
+            return;
+        }
+    }
+    if (s_page == PAGE_BOLHA) {
+        { int ev = jq_bubble_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now);
+          s_fg.pending_events |= ev; fg_personality(ev); }
+        return;
+    }
+    if (s_page == PAGE_APERTAR) {
+        { int ev = jq_squeeze_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now);
+          s_fg.pending_events |= ev; fg_personality(ev); }
+        return;
+    }
+    if (s_page == PAGE_FIDGETS) { /* carinha: segue dedo, toque troca
+                                     expressao; toque longo abre o menu */
+        static uint32_t face_down_ms;
+        s_fg.pending_events |= jq_face_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now);
+        if (phase == 0) face_down_ms = now;
+        if (phase == 2 && now - face_down_ms > 450) goto_page(PAGE_MENU);
+        return;
+    }
+    if (s_page == PAGE_NEWTON || s_page == PAGE_BOLHAS
+        || s_page == PAGE_DINO) {
+        int ev = s_page == PAGE_NEWTON
+               ? jq_newton_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now)
+               : s_page == PAGE_BOLHAS
+               ? jq_freebubbles_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now)
+               : jq_dino_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now);
+        s_fg.pending_events |= ev; /* som drenado no render */
+        return;
+    }
+    if (s_page == PAGE_SPINNER || s_page == PAGE_VIOLAO
+        || s_page == PAGE_CATRACA || s_page == PAGE_BOLINHA
+        || s_page == PAGE_LABIRINTO || s_page == PAGE_ZIPER) {
+        int ev = s_page == PAGE_SPINNER
+               ? jq_spinner_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now)
+               : s_page == PAGE_VIOLAO
+               ? jq_guitar_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now)
+               : s_page == PAGE_BOLINHA
+               ? jq_ball_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now)
+               : s_page == PAGE_LABIRINTO
+               ? jq_maze_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now)
+               : s_page == PAGE_ZIPER
+               ? jq_zipper_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now)
+               : jq_ratchet_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now);
+        s_fg.pending_events |= ev;
+        if (ev & (JQ_FG_NOTE | JQ_FG_CALM)) jq_event(&s_jq, JQ_EV_PET, 0);
+        return;
+    }
+    if (phase != 0) return;
+    if (s_page == PAGE_MENU) {
+        for (int i = 0; i < 12; i++) {
+            int dx = lx - FG_MENU[i].x, dy = ly - FG_MENU[i].y;
+            if (dx * dx + dy * dy < 24 * 24 && FG_MENU[i].page >= 0) {
+                goto_page(FG_MENU[i].page); return;
+            }
+        }
+        return;
+    }
+    if (s_page == PAGE_HOME) {
+        int dx = lx - MOON_X, dy = ly - MOON_Y;
+        if (dx * dx + dy * dy < 18 * 18) { goto_page(PAGE_AOD); return; }
+        for (int i = 0; i < 4; i++) {
+            dx = lx - SHORTCUTS[i].x; dy = ly - SHORTCUTS[i].y;
+            if (dx * dx + dy * dy < 20 * 20) { goto_page(SHORTCUTS[i].page); return; }
+        }
+    } else {
+        int dx = lx - BACK_X, dy = ly - BACK_Y;
+        if (dx * dx + dy * dy < 18 * 18) { goto_page(PAGE_HOME); return; }
+    }
+    jq_event(&s_jq, JQ_EV_PET, 0); /* toque no caramelo = carinho */
+}
+
+/* Compat: CLICKED antigo vira toque sintetico so se o toque completo
+ * nao tiver acabado de acontecer (evita disparo duplo). */
+void juquinha_ui_tap(int sx, int sy) {
+    ensure_init();
+    if (s_t - s_last_touch_up_t < 0.6f) return;
+    juquinha_ui_touch(0, sx, sy);
+    juquinha_ui_touch(2, sx, sy);
+}
+
+static int dog_for_emotion(jq_emotion_t e) {
+    switch (e) {
+    case JQ_EMO_HAPPY: return D_FELIZ;
+    case JQ_EMO_LISTENING: return D_OUVINDO;
+    case JQ_EMO_ANGRY: return D_PUTO;
+    case JQ_EMO_SARCASTIC: case JQ_EMO_THINKING: return D_SARCASTICO;
+    case JQ_EMO_CRYING: return D_CHORO;
+    case JQ_EMO_SLEEPY: return D_SONO;
+    default: return D_NEUTRO;
+    }
+}
+
+void muse_pixel_render(const muse_pose_t *p) {
+    ensure_init();
+    s_t = p->t;
+    uint32_t dt_ms = (uint32_t)((p->t - s_last_t) * 1000.0f);
+    if (dt_ms > 1000) dt_ms = 1000;
+    s_last_t = p->t;
+    read_clock(); pick_env();
+    s_jq.hour = s_hour;
+    if (p->mode != s_last_mode) {
+        if (p->mode == MUSE_MODE_LISTENING) {
+            jq_event(&s_jq, JQ_EV_WAKE_WORD, 0); goto_page(PAGE_ESCUTA);
+        } else if (p->mode == MUSE_MODE_SPEAKING) {
+            jq_event(&s_jq, JQ_EV_REPLY_START, 0); goto_page(PAGE_RESPONDENDO);
+        } else if (p->mode == MUSE_MODE_OFF) {
+            goto_page(PAGE_AOD); /* botao/sleep aciona o AOD com transicao */
+        } else if (s_last_mode == MUSE_MODE_OFF) {
+            goto_page(PAGE_HOME);
+        } else if (s_last_mode == MUSE_MODE_SPEAKING || s_last_mode == MUSE_MODE_LISTENING) {
+            jq_event(&s_jq, JQ_EV_REPLY_END, 0); goto_page(PAGE_HOME);
+        } else if (p->mode == MUSE_MODE_ERROR) {
+            jq_event(&s_jq, JQ_EV_SCOLD, 0);
+        }
+        s_last_mode = p->mode;
+    }
+    if (p->happy > 0.5f) jq_event(&s_jq, JQ_EV_PET, 0);
+    jq_event(&s_jq, JQ_EV_TICK, dt_ms);
+    jq_fidgets_tick(&s_fg, fg_now_ms(), dt_ms);
+    { /* som ASMR dos fidgets: evento -> PCM sintetizado (clique seco).
+       * Saida via hook fraco: placa liga no muse_audio_write,
+       * simulador pode gravar/tocar; sem hook, sintese pronta. */
+        int ev = jq_fidgets_drain_events(&s_fg);
+        if (ev) {
+            static int16_t snd_buf[14400]; /* 900 ms a 16 kHz (nota) */
+            float strength = 0.8f;
+            if (ev & JQ_FG_BOUNCE) strength = 0.3f + 0.7f * s_fg.ball.last_impact;
+            if (ev & JQ_FG_TEC) strength = 0.85f;
+            float freq = s_fg.guitar.last_note >= 0
+                       ? jq_string_freq_hz[s_fg.guitar.last_note] : 0.0f;
+            int n = jq_fidget_sound_from_events(ev, strength, freq,
+                                                16000, snd_buf, 14400);
+            if (n > 0) juquinha_fidget_sound_pcm(snd_buf, n, 16000);
+        }
+    }
+    if ((s_page >= PAGE_FIDGETS && s_page <= PAGE_DINO)
+        && jq_fidgets_timed_out(&s_fg, fg_now_ms()))
+        goto_page(PAGE_AOD); /* 2 min sem tocar: AOD, como o resto */
+    s_bob = ((int)(p->t / 0.9f) % 2) ? 1 : 0;
+    if (s_page == PAGE_AOD) {
+        s_dog = (s_hour >= 22 || s_hour < 6 || s_jq.emotion == JQ_EMO_SLEEPY)
+              ? D_SONO : dog_for_emotion(s_jq.emotion);
+        if (s_dog == D_NEUTRO && ((int)(p->t * 2) % 9) == 0) s_dog = D_PISCANDO;
+    } else if (p->mode == MUSE_MODE_SPEAKING || s_page == PAGE_RESPONDENDO) {
+        float lvl = p->mode == MUSE_MODE_SPEAKING ? p->level
+                  : 0.35f + 0.3f * ((int)(p->t * 6) % 3) / 2.0f; /* demo sem audio */
+        s_dog = D_FALA0 + (int)jq_lipsync_feed(&s_ls, lvl, dt_ms ? dt_ms : 33);
+    } else if (s_page == PAGE_ESCUTA || p->mode == MUSE_MODE_LISTENING) {
+        s_dog = D_OUVINDO;
+    } else {
+        s_dog = dog_for_emotion(s_jq.emotion);
+        if (s_env == ENV_NOITE && s_page == PAGE_HOME && s_dog == D_NEUTRO) s_dog = D_SONO;
+        if (s_dog == D_NEUTRO && ((int)(p->t * 2) % 9) == 0) s_dog = D_PISCANDO;
+        if (s_page == PAGE_HOME && s_env == ENV_DIA && ((int)(p->t * 2) % 14) < 3
+            && s_dog == D_NEUTRO) s_dog = D_FELIZ;
+    }
+}
+
+/* ---------- overlays desenhados por codigo ---------- */
+static int in_circle(int lx, int ly, int cx, int cy, int r) {
+    int dx = lx - cx, dy = ly - cy;
+    return dx * dx + dy * dy <= r * r;
+}
+static int in_rrect(int lx, int ly, int x0, int y0, int x1, int y1, int r) {
+    if (lx < x0 || lx > x1 || ly < y0 || ly > y1) return 0;
+    int cx = lx < x0 + r ? x0 + r : lx > x1 - r ? x1 - r : lx;
+    int cy = ly < y0 + r ? y0 + r : ly > y1 - r ? y1 - r : ly;
+    return in_circle(lx, ly, cx, cy, r);
+}
+/* relogio real em pilula no topo (todas as telas menos AOD, que tem o dele) */
+static int clock_overlay(int lx, int ly, uint16_t *out) {
+    if (!in_rrect(lx, ly, 84, 6, 149, 27, 10)) return 0;
+    char buf[6];
+    buf[0] = '0' + s_hour / 10; buf[1] = '0' + s_hour % 10; buf[2] = ':';
+    buf[3] = '0' + s_min / 10; buf[4] = '0' + s_min % 10; buf[5] = 0;
+    *out = text_hit(buf, 116, 9, 3, lx, ly) ? rgb565(255, 244, 214)
+                                             : rgb565(46, 34, 30);
+    return 1;
+}
+static int caption_overlay(int lx, int ly, const char *text, uint16_t *out) {
+    if (!in_rrect(lx, ly, 34, 196, 199, 220, 11)) return 0;
+    *out = text_hit(text, 116, 203, 2, lx, ly) ? rgb565(74, 48, 32)
+                                               : rgb565(255, 248, 235);
+    return 1;
+}
+/* icone vaga-lume: brilho pulsante + icone + rotulo */
+static int shortcut_overlay(int lx, int ly, uint16_t *out) {
+    for (int i = 0; i < 4; i++) {
+        int cx = SHORTCUTS[i].x, cy = SHORTCUTS[i].y;
+        int pulse = 12 + ((int)(s_t * 2) + i) % 3;
+        if (in_circle(lx, ly, cx, cy - 4, pulse) && !in_circle(lx, ly, cx, cy - 4, 11)) {
+            *out = rgb565(255, 226, 140); return 2; /* brilho: mistura no fundo */
+        }
+        if (in_circle(lx, ly, cx, cy - 4, 11)) {
+            uint16_t bg = rgb565(52, 44, 58), fg = rgb565(255, 226, 140);
+            int dx = lx - cx, dy = ly - (cy - 4);
+            int icon = 0;
+            if (i == 0)      /* agenda: calendario */
+                icon = (dx >= -5 && dx <= 5 && dy >= -5 && dy <= 5)
+                    && (dy == -5 || dy == 5 || dx == -5 || dx == 5 || dy == -2);
+            else if (i == 1) /* luzes: lampada */
+                icon = in_circle(lx, ly, cx, cy - 6, 4) || (dx >= -2 && dx <= 2 && dy >= 1 && dy <= 4);
+            else if (i == 2) /* clima: sol */
+                icon = in_circle(lx, ly, cx, cy - 4, 3)
+                    || ((dx == 0 || dy == 0 || dx == dy || dx == -dy)
+                        && dx * dx + dy * dy >= 20 && dx * dx + dy * dy <= 49);
+            else             /* fidgets: bolhinhas */
+                icon = (in_circle(lx, ly, cx - 4, cy - 8, 3) && !in_circle(lx, ly, cx - 4, cy - 8, 1))
+                    || (in_circle(lx, ly, cx + 4, cy - 8, 3) && !in_circle(lx, ly, cx + 4, cy - 8, 1))
+                    || (in_circle(lx, ly, cx - 4, cy, 3) && !in_circle(lx, ly, cx - 4, cy, 1))
+                    || (in_circle(lx, ly, cx + 4, cy, 3) && !in_circle(lx, ly, cx + 4, cy, 1));
+            *out = icon ? fg : bg;
+            return 1;
+        }
+        if (text_hit(SHORTCUTS[i].label, cx, cy + 10, 1, lx, ly)) {
+            *out = rgb565(255, 248, 235); return 1;
+        }
+    }
+    /* lua do AOD no canto */
+    if (in_circle(lx, ly, MOON_X, MOON_Y, 12)) {
+        int crescent = in_circle(lx, ly, MOON_X - 2, MOON_Y, 7)
+                    && !in_circle(lx, ly, MOON_X + 3, MOON_Y - 3, 6);
+        *out = crescent ? rgb565(252, 244, 200) : rgb565(40, 44, 74);
+        return 1;
+    }
+    return 0;
+}
+static int back_overlay(int lx, int ly, uint16_t *out) {
+    if (!in_circle(lx, ly, BACK_X, BACK_Y, 12)) return 0;
+    int dx = lx - BACK_X, dy = ly - BACK_Y;
+    int arrow = (dy >= -1 && dy <= 1 && dx >= -5 && dx <= 5)
+             || (dx + (dy < 0 ? -dy : dy) == -2 && dx < 0);
+    *out = arrow ? rgb565(255, 248, 235) : rgb565(52, 44, 58);
+    return 1;
+}
+/* chuva animada / vaga-lumes da noite sobre o pomar */
+static int weather_overlay(int lx, int ly, uint16_t *out) {
+    if (s_page != PAGE_HOME) return 0;
+    if (s_env == ENV_CHUVA) {
+        for (int i = 0; i < 70; i++) {
+            int x = (i * 37 + 11) % JQ_ART_W;
+            int y = (int)((i * 53 + s_t * 150.0f)) % 260 - 14;
+            if ((lx == x || lx == x + 1) && ly >= y && ly < y + 8) {
+                *out = rgb565(190, 220, 245); return 2;
+            }
+        }
+    } else if (s_env == ENV_NOITE) {
+        for (int i = 0; i < 14; i++) {
+            int x = 20 + (i * 53) % 195 + (int)(6 * ((i % 3) - 1));
+            int y = 120 + (i * 29) % 90;
+            if (((int)(s_t * 1.5f) + i) % 4 != 0 && in_circle(lx, ly, x, y, 2)) {
+                *out = rgb565(255, 240, 160); return 2;
+            }
+        }
+    }
+    return 0;
+}
+
+/* Dados reais na plaquinha do Clima (arte sem valores baked).
+ * Plaquinha logica x112..224 y108..196; termometro x126..138. */
+static int clima_overlay(int lx, int ly, uint16_t *out) {
+    if (s_page != PAGE_CLIMA) return 0;
+    uint16_t cream = rgb565(255, 238, 200);
+    if (!s_wx_ok) {
+        if (text_hit("SEM REDE", 168, 140, 3, lx, ly)) { *out = cream; return 1; }
+        if (text_hit("TENTANDO...", 168, 162, 2, lx, ly)) { *out = cream; return 1; }
+        return 0;
+    }
+    /* termometro: nivel 0..40C */
+    int lvl = (int)(s_wx.temp_c * 28.0f / 40.0f);
+    if (lvl < 0) lvl = 0;
+    if (lvl > 28) lvl = 28;
+    if (lx >= 130 && lx <= 134 && ly >= 156 - lvl && ly <= 156) {
+        *out = rgb565(232, 76, 60); return 1;
+    }
+    char buf[24];
+    int temp_i = (int)(s_wx.temp_c + (s_wx.temp_c < 0 ? -0.5f : 0.5f));
+    snprintf(buf, sizeof(buf), "%d", temp_i);
+    if (text_hit(buf, 176, 116, 7, lx, ly)) { *out = cream; return 1; }
+    if (in_circle(lx, ly, 206, 122, 5) && !in_circle(lx, ly, 206, 122, 2)) {
+        *out = cream; return 1; /* grau */
+    }
+    if (text_hit(s_wx.text_pt, 168, 156, 2, lx, ly)) { *out = cream; return 1; }
+    snprintf(buf, sizeof(buf), "%d%% VENTO %d", s_wx.humidity_pct,
+             (int)(s_wx.wind_kmh + 0.5f));
+    if (text_hit(buf, 168, 176, 2, lx, ly)) { *out = cream; return 1; }
+    if (s_wx_stale && in_circle(lx, ly, 216, 116, 3)) {
+        *out = rgb565(255, 180, 80); return 1; /* pontinho: dado velho/offline */
+    }
+    return 0;
+}
+
+static const uint8_t *bg_pix(void) {
+    switch (s_page) {
+    case PAGE_ESCUTA: return jq_bg_escuta;
+    case PAGE_RESPONDENDO: return jq_bg_respondendo;
+    case PAGE_AGENDA: return jq_bg_agenda;
+    case PAGE_LUZES: return jq_bg_luzes;
+    case PAGE_CLIMA: return jq_bg_clima;
+    default: return s_env == ENV_NOITE ? jq_bg_home_noite
+                   : s_env == ENV_CHUVA ? jq_bg_home_chuva : jq_bg_home_dia;
+    }
+}
+static const uint16_t *bg_pal(void) {
+    switch (s_page) {
+    case PAGE_ESCUTA: return jq_bg_escuta_pal;
+    case PAGE_RESPONDENDO: return jq_bg_respondendo_pal;
+    case PAGE_AGENDA: return jq_bg_agenda_pal;
+    case PAGE_LUZES: return jq_bg_luzes_pal;
+    case PAGE_CLIMA: return jq_bg_clima_pal;
+    default: return s_env == ENV_NOITE ? jq_bg_home_noite_pal
+                   : s_env == ENV_CHUVA ? jq_bg_home_chuva_pal : jq_bg_home_dia_pal;
+    }
+}
+
+/* AOD: preto, face recortada do sprite, relogio ambar, anti burn-in,
+ * transicao fade+zoom de 0.6s ao acionar. */
+static uint16_t aod_pixel(int lx, int ly) {
+    float prog = (s_t - s_aod_start) / 0.6f;
+    if (prog > 1.0f) prog = 1.0f;
+    if (prog < 0.0f) prog = 0.0f;
+    float ease = prog * prog * (3.0f - 2.0f * prog);
+    int dim = 18 + (int)(52 * ease);            /* fade in ate 70% (AMOLED) */
+    int face_w = (int)(80 + 56 * ease);         /* zoom 86 -> 150 logicos */
+    int dx, dy;
+    jq_aod_offset((uint32_t)(s_t * 1000.0f), &dx, &dy);
+    int cx = 116 + dx / 2, cy = 122 + dy / 2;
+    /* relogio ambar acima da face */
+    char buf[6];
+    buf[0] = '0' + s_hour / 10; buf[1] = '0' + s_hour % 10; buf[2] = ':';
+    buf[3] = '0' + s_min / 10; buf[4] = '0' + s_min % 10; buf[5] = 0;
+    if (text_hit(buf, cx, 34 + dy / 2, 4, lx, ly))
+        return dim565(rgb565(255, 176, 84), 30 + (int)(70 * ease));
+    if (text_hit("JUQUINHA", cx, 206 + dy / 2, 2, lx, ly))
+        return dim565(rgb565(200, 150, 100), dim);
+    /* recorte da cabeca do sprite (x 26..114, y 2..94 de 140) */
+    int x0 = cx - face_w / 2, y0 = cy - face_w * 92 / 88 / 2;
+    int face_h = face_w * 92 / 88;
+    if (lx >= x0 && lx < x0 + face_w && ly >= y0 && ly < y0 + face_h) {
+        int sx = 26 + (lx - x0) * 88 / face_w;
+        int sy = 2 + (ly - y0) * 92 / face_h;
+        uint8_t idx = DOG_PIX[s_dog][sy * JQ_DOG_W + sx];
+        if (idx) return dim565(DOG_PAL[s_dog][idx], dim);
+    }
+    return 0; /* preto AMOLED: pixel desligado */
+}
+
+/* ---------- Fidgets V1: branco em linha sobre preto AMOLED ----------
+ * Visual colado nos mockups aprovados (08 menu, 02 bolha, 03 apertar):
+ * fundo preto puro, traco branco/cinza. Sem hora/titulo/seta dentro
+ * do fidget (Ti, 25/12): so a animacao centrada no aro; voltar e
+ * swipe esquerda->direita. Desenho por distancia (linha suave). */
+static uint16_t gray565(int v) {
+    int l = v * 31 / 255;
+    return (uint16_t)((l << 11) | ((l * 63 / 31) << 5) | l);
+}
+static float fg_dist(int lx, int ly, float cx, float cy) {
+    float dx = lx - cx, dy = ly - cy;
+    return sqrtf(dx * dx + dy * dy);
+}
+/* anel suave: 1 dentro da linha, 0 fora, borda anti-aliased */
+static float fg_ring(int lx, int ly, float cx, float cy, float r, float w) {
+    float d = fabsf(fg_dist(lx, ly, cx, cy) - r);
+    if (d >= w) return 0.0f;
+    return 1.0f - d / w;
+}
+static float fg_seg(int lx, int ly, float x0, float y0, float x1, float y1, float w) {
+    float vx = x1 - x0, vy = y1 - y0;
+    float len2 = vx * vx + vy * vy;
+    float t = len2 > 0 ? ((lx - x0) * vx + (ly - y0) * vy) / len2 : 0;
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    float d = fg_dist(lx, ly, x0 + t * vx, y0 + t * vy);
+    if (d >= w) return 0.0f;
+    return 1.0f - d / w;
+}
+/* elipse: valor normalizado <1 dentro; contorno perto de 1 */
+static float fg_ellipse_n(int lx, int ly, float cx, float cy, float rx, float ry) {
+    float dx = (lx - cx) / rx, dy = (ly - cy) / ry;
+    return sqrtf(dx * dx + dy * dy);
+}
+static uint16_t fg_ink(uint16_t bg, int v, float a) {
+    if (a <= 0.0f) return bg;
+    if (a > 1.0f) a = 1.0f;
+    /* mistura em luminancia: blend565 truncava e puxava verde no escuro */
+    int bg_lum = ((bg >> 11) & 31) * 255 / 31;
+    return gray565((int)(bg_lum * (1.0f - a) + v * a));
+}
+
+/* sem moldura (Ti, 27/12): o fidget preenche a tela redonda toda,
+ * a propria borda da tela e o limite — nenhuma linha mediando. */
+
+/* icones do menu (local ao centro do circulo) */
+static float fg_quad(int lx, int ly, float x0, float y0, float cx, float cy,
+                     float x1, float y1, float w);
+static float fg_outline(float n, float w);
+static float fg_icon(int kind, int lx, int ly, int cx, int cy) {
+    float a = 0;
+    int dx = lx - cx, dy = ly - cy;
+    if (kind == 0) { /* bolha: grade 4x4 */
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++)
+                a = fmaxf(a, fg_ring(lx, ly, cx - 10.5f + i * 7, cy - 10.5f + j * 7, 3.0f, 1.0f));
+    } else if (kind == 1) { /* apertar: bochecha entre dois dedos */
+        float n = fg_ellipse_n(lx, ly, cx, cy, 11, 13);
+        a = fg_outline(n, 0.09f);
+        a = fmaxf(a, fg_quad(lx, ly, cx - 17, cy - 8, cx - 12, cy, cx - 17, cy + 8, 1.3f));
+        a = fmaxf(a, fg_quad(lx, ly, cx + 17, cy - 8, cx + 12, cy, cx + 17, cy + 8, 1.3f));
+        if (fg_dist(lx, ly, cx - 4, cy - 3) < 1.6f) a = 1;
+        if (fg_dist(lx, ly, cx + 4, cy - 3) < 1.6f) a = 1;
+        a = fmaxf(a, fg_quad(lx, ly, cx - 5, cy + 5, cx, cy + 8, cx + 5, cy + 5, 1.1f));
+    } else if (kind == 2) { /* spinner: 3 lobulos */
+        static const float px[3] = { 0, -11, 11 }, py[3] = { -11, 7, 7 };
+        for (int i = 0; i < 3; i++) {
+            a = fmaxf(a, fg_ring(lx, ly, cx + px[i], cy + py[i], 7.5f, 1.2f));
+            a = fmaxf(a, fg_ring(lx, ly, cx + px[i], cy + py[i], 3.0f, 1.0f));
+            a = fmaxf(a, fg_seg(lx, ly, cx, cy, cx + px[i], cy + py[i], 2.2f) * 0.85f);
+        }
+        a = fmaxf(a, fg_ring(lx, ly, cx, cy, 4.5f, 1.2f));
+    } else if (kind == 3) { /* violao */
+        float n = fg_ellipse_n(lx, ly, cx - 3, cy + 8, 9.5f, 9);
+        a = fmaxf(a, fabsf(n - 1.0f) < 0.11f ? 1.0f - fabsf(n - 1.0f) / 0.11f : 0);
+        float n2 = fg_ellipse_n(lx, ly, cx, cy - 1, 7, 6.5f);
+        a = fmaxf(a, fabsf(n2 - 1.0f) < 0.13f ? 1.0f - fabsf(n2 - 1.0f) / 0.13f : 0);
+        a = fmaxf(a, fg_ring(lx, ly, cx - 1, cy + 3, 3.2f, 1.0f));
+        a = fmaxf(a, fg_seg(lx, ly, cx + 2, cy - 2, cx + 11, cy - 15, 1.6f));
+        a = fmaxf(a, fg_seg(lx, ly, cx + 11, cy - 15, cx + 14, cy - 12, 1.6f));
+    } else if (kind == 5) { /* bolinha: arena + bolinha rebatendo */
+        a = fmaxf(a, fg_ring(lx, ly, cx, cy, 15, 1.2f));
+        a = fmaxf(a, fg_ring(lx, ly, cx + 8, cy - 8, 5.5f, 1.2f));
+        if (fg_dist(lx, ly, cx + 6, cy - 10) < 1.6f) a = 1;
+        for (int i = 0; i < 3; i++) { /* rastro */
+            float gx = cx + 2 - i * 6, gy = cy - 4 + i * 5;
+            a = fmaxf(a, fg_ring(lx, ly, gx, gy, 4.5f - i * 0.7f, 0.9f) * (0.75f - i * 0.2f));
+        }
+    } else if (kind == 6) { /* labirinto: aneis c/ abertura + bolinha */
+        float ang = atan2f((float)dy, (float)dx);
+        static const float rr[3] = { 15.5f, 10.5f, 5.5f };
+        static const float gg[3] = { 1.9f, -0.7f, 2.8f };
+        for (int i = 0; i < 3; i++) {
+            float da = ang - gg[i];
+            while (da > 3.14159f) da -= 6.28318f;
+            while (da < -3.14159f) da += 6.28318f;
+            if (fabsf(da) < 0.55f) continue; /* abertura do anel */
+            a = fmaxf(a, fg_ring(lx, ly, cx, cy, rr[i], 1.1f));
+        }
+        if (fg_dist(lx, ly, cx, cy) < 1.7f) a = 1; /* alvo no centro */
+        if (fg_dist(lx, ly, cx + 9, cy + 13) < 3.0f) a = 1; /* bolinha */
+    } else if (kind == 7) { /* ziper: V aberto, cursor e puxador */
+        a = fmaxf(a, fg_seg(lx, ly, cx - 3, cy - 3, cx - 12, cy - 16, 1.2f));
+        a = fmaxf(a, fg_seg(lx, ly, cx + 3, cy - 3, cx + 12, cy - 16, 1.2f));
+        for (int i = 0; i < 3; i++) { /* dentes abertos acompanhando o V */
+            float yy = cy - 8 - i * 4.0f, off = 5.0f + i * 2.4f;
+            a = fmaxf(a, fg_seg(lx, ly, cx - off - 3, yy, cx - off + 2, yy, 1.1f));
+            a = fmaxf(a, fg_seg(lx, ly, cx + off + 3, yy - 2, cx + off - 2, yy - 2, 1.1f));
+        }
+        /* cursor: retangulo em linha */
+        a = fmaxf(a, fg_seg(lx, ly, cx - 6, cy - 3, cx + 6, cy - 3, 1.3f));
+        a = fmaxf(a, fg_seg(lx, ly, cx - 6, cy + 6, cx + 6, cy + 6, 1.3f));
+        a = fmaxf(a, fg_seg(lx, ly, cx - 6, cy - 3, cx - 6, cy + 6, 1.3f));
+        a = fmaxf(a, fg_seg(lx, ly, cx + 6, cy - 3, cx + 6, cy + 6, 1.3f));
+        a = fmaxf(a, fg_seg(lx, ly, cx, cy + 6, cx, cy + 9, 1.2f));
+        a = fmaxf(a, fg_ring(lx, ly, cx, cy + 13, 4.2f, 1.2f)); /* puxador */
+    } else if (kind == 8) { /* newton: bolinhas penduradas */
+        static const int bx[5] = { -14, -7, 0, 7, 14 };
+        for (int i = 0; i < 5; i++) {
+            float lift = i == 0 ? -9.0f : 0.0f;
+            float ballx = cx + bx[i] + (i == 0 ? -4.0f : 0.0f);
+            float bally = cy + 9 + lift;
+            a = fmaxf(a, fg_seg(lx, ly, cx + bx[i], cy - 16, ballx, bally, 0.9f));
+            if (fg_dist(lx, ly, ballx, bally) < 3.6f) a = 1;
+        }
+    } else if (kind == 9) { /* bolhas livres: circulos flutuando */
+        a = fmaxf(a, fg_ring(lx, ly, cx - 7, cy + 6, 8.5f, 1.1f));
+        a = fmaxf(a, fg_ring(lx, ly, cx + 8, cy - 7, 6.0f, 1.1f));
+        a = fmaxf(a, fg_ring(lx, ly, cx + 10, cy + 10, 4.0f, 1.0f));
+        if (fg_dist(lx, ly, cx - 10, cy + 3) < 1.4f) a = 1;
+    } else if (kind == 10) { /* dino sobre o disco */
+        a = fmaxf(a, fg_ring(lx, ly, cx, cy + 7, 11, 1.1f));
+        for (int i = 0; i < 8; i++) {
+            float ta = i * 0.7853981f;
+            if (fg_dist(lx, ly, cx + cosf(ta) * 8.5f,
+                        cy + 7 + sinf(ta) * 8.5f) < 1.1f) a = 1;
+        }
+        /* dinossaurinho: corpo, cabeca, cauda, perninhas */
+        if (fg_ellipse_n(lx, ly, cx, cy - 9, 6, 4) < 1.0f) a = 1;
+        if (fg_dist(lx, ly, cx + 6, cy - 13) < 3.2f) a = 1;
+        a = fmaxf(a, fg_seg(lx, ly, cx - 5, cy - 9, cx - 11, cy - 5, 1.6f));
+        a = fmaxf(a, fg_seg(lx, ly, cx - 2, cy - 5, cx - 2, cy - 1, 1.4f));
+        a = fmaxf(a, fg_seg(lx, ly, cx + 3, cy - 5, cx + 3, cy - 1, 1.4f));
+    } else if (kind == 11) { /* carinha: olhos ovais + boquinha */
+        if (fg_ellipse_n(lx, ly, cx - 6, cy - 3, 3.4f, 5.2f) < 1.0f) a = 1;
+        if (fg_ellipse_n(lx, ly, cx + 6, cy - 3, 3.4f, 5.2f) < 1.0f) a = 1;
+        a = fmaxf(a, fg_quad(lx, ly, cx - 6, cy + 7, cx, cy + 11,
+                             cx + 6, cy + 7, 1.3f));
+    } else { /* catraca: engrenagem + lingueta */
+        float d = fg_dist(lx, ly, cx - 2, cy + 2);
+        float ang = atan2f((float)dy - 2, (float)dx + 2);
+        float ph = ang * 9.0f / 6.2831853f;
+        float fr = ph - floorf(ph);
+        float prof = fr < 0.82f ? fr / 0.82f : 1.0f - (fr - 0.82f) / 0.18f;
+        float tooth = 10.0f + 3.0f * prof; /* dente de serra igual ao fidget */
+        a = fmaxf(a, fabsf(d - tooth) < 1.1f ? 1.0f - fabsf(d - tooth) / 1.1f : 0);
+        a = fmaxf(a, fg_ring(lx, ly, cx - 2, cy + 2, 7.5f, 1.0f));
+        a = fmaxf(a, fg_ring(lx, ly, cx - 2, cy + 2, 2.2f, 1.0f));
+        a = fmaxf(a, fg_seg(lx, ly, cx + 12, cy - 6, cx + 6, cy - 12, 1.5f));
+        if (fg_dist(lx, ly, cx + 12, cy - 6) < 1.8f) a = 1; /* pivo da lingueta */
+    }
+    return a;
+}
+
+static uint16_t fg_menu_pixel(int lx, int ly) {
+    /* menu de icones: grade 4x3, circulo fino + icone */
+    static const char *const labels[12] = {
+        "BOLHA", "APERTAR", "SPINNER", "CATRACA",
+        "VIOLAO", "BOLINHA", "LABIRINTO", "ZIPER",
+        "NEWTON", "BOLHAS", "DINO", "CARINHA" };
+    static const int kinds[12] = { 0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11 };
+    uint16_t px = 0;
+    for (int i = 0; i < 12; i++) {
+        int cx = FG_MENU[i].x, cy = FG_MENU[i].y;
+        int v = 255;
+        float a = fg_ring(lx, ly, cx, cy, 21, 0.9f);
+        if (a > 0) px = fg_ink(px, v, a);
+        if (lx > cx - 26 && lx < cx + 26 && ly > cy - 26 && ly < cy + 26) {
+            a = fg_icon(kinds[i], lx, ly, cx, cy);
+            if (a > 0) px = fg_ink(px, v, a);
+        }
+        if (text_hit(labels[i], cx, cy + 25, 1, lx, ly)) px = gray565(v);
+    }
+    /* sem doguinho (Ti, 25/12): so os atalhos animados */
+    return px;
+}
+
+static uint16_t fg_bubble_pixel(int lx, int ly) {
+    uint16_t px = 0;
+    uint32_t now = fg_now_ms();
+    for (int i = 0; i < s_fg.bubble.count; i++) {
+        const jq_bubble_t *b = &s_fg.bubble.bubbles[i];
+        /* margem maior: anel/particulas do estouro vazam da bolha */
+        if (lx < b->x - 34 || lx > b->x + 34 || ly < b->y - 34 || ly > b->y + 34) continue;
+        float d = fg_dist(lx, ly, b->x, b->y);
+        uint32_t age = now - b->since_ms;
+        if (b->state == 0) { /* cheia: so o contorno fino + pontinho */
+            float a = fg_ring(lx, ly, b->x, b->y, JQ_BUBBLE_R, 0.9f);
+            if (a > 0) px = fg_ink(px, 255, a);
+            if (fg_dist(lx, ly, b->x - 6, b->y - 7) < 1.5f)
+                px = gray565(255);
+        } else if (b->state == 2) { /* reinflando elastico: passa do tamanho e assenta */
+            float prog = age / (float)JQ_BUBBLE_INFLATE_MS;
+            if (prog > 1.0f) prog = 1.0f;
+            /* ease-out-back: cresce rapido, overshoot ~12%, volta */
+            float u = prog - 1.0f;
+            float ease = 1.0f + 2.7f * u * u * u + 1.7f * u * u;
+            float r = JQ_BUBBLE_R * (0.30f + 0.70f * ease);
+            if (r < 2.0f) r = 2.0f;
+            float a = fg_ring(lx, ly, b->x, b->y, r, 0.9f);
+            if (a > 0) px = fg_ink(px, 255, a * (0.30f + 0.70f * prog));
+            if (prog > 0.55f && fg_dist(lx, ly, b->x - 6, b->y - 7) < 1.5f)
+                px = fg_ink(px, 255, (prog - 0.55f) / 0.45f); /* pontinho volta */
+        } else if (age < JQ_BUBBLE_POP_FX_MS) {
+            /* ESTOURO animado (Ti: nao e so cheia->vazia): afunda/amassa,
+             * anel expandindo, particulas voando e caindo, amarrotada
+             * nascendo por baixo. Cada bolha tem seu relogio: arrastar
+             * estourando em sequencia anima uma a uma. */
+            float t = age / (float)JQ_BUBBLE_POP_FX_MS; /* 0..1 */
+            /* 1) a bolha afunda: encolhe e apaga nos primeiros 40% */
+            if (t < 0.45f) {
+                float k = t / 0.45f;
+                float r = JQ_BUBBLE_R * (1.0f - 0.55f * k);
+                float a = fg_ring(lx, ly, b->x, b->y, r, 0.95f);
+                if (a > 0) px = fg_ink(px, 255, a * (1.0f - k * 0.85f));
+                /* miolo afundando: anel interno encolhendo junto */
+                a = fg_ring(lx, ly, b->x, b->y, r * 0.55f, 0.8f);
+                if (a > 0) px = fg_ink(px, 255, a * (1.0f - k) * 0.8f);
+            }
+            /* 2) anel de choque expandindo e sumindo */
+            {
+                float rr = JQ_BUBBLE_R * (0.8f + 1.15f * t);
+                float a = fg_ring(lx, ly, b->x, b->y, rr, 0.85f);
+                if (a > 0) px = fg_ink(px, 255, a * (1.0f - t) * 0.9f);
+            }
+            /* 3) particulas: tracinhos radiais voando, com queda */
+            for (int k = 0; k < 10; k++) {
+                float ang = k * 0.6283f + 0.35f + (i % 5) * 0.21f;
+                float sp = 19.0f + (k % 3) * 8.0f;      /* alcance */
+                float pr = JQ_BUBBLE_R * 0.75f + sp * t;
+                float pxp = b->x + cosf(ang) * pr;
+                float pyp = b->y + sinf(ang) * pr + 14.0f * t * t; /* gravidade */
+                float tl = 6.0f * (1.0f - t * 0.5f);    /* comprimento do traco */
+                float a = fg_seg(lx, ly, pxp, pyp,
+                                 pxp + cosf(ang) * tl, pyp + sinf(ang) * tl, 1.15f);
+                if (a > 0) px = fg_ink(px, 255, a * (1.0f - t * 0.55f));
+            }
+            /* 4) amarrotada nasce por baixo na segunda metade */
+            if (t > 0.35f) {
+                float k = (t - 0.35f) / 0.65f;
+                float ang = atan2f((float)ly - b->y, (float)lx - b->x);
+                float wob = 0.88f + 0.055f * sinf(ang * 5.0f + i * 1.7f)
+                          + 0.03f * sinf(ang * 9.0f + i);
+                float rr = JQ_BUBBLE_R * wob * (0.8f + 0.2f * k);
+                float a = fabsf(d - rr) < 0.9f ? 1.0f - fabsf(d - rr) / 0.9f : 0;
+                if (a > 0) px = fg_ink(px, 255, a * 0.75f * k);
+            }
+        } else { /* estourada assentada: amarrotada, pontilhado */
+            float ang = atan2f((float)ly - b->y, (float)lx - b->x);
+            float wob = 0.88f + 0.055f * sinf(ang * 5.0f + i * 1.7f)
+                      + 0.03f * sinf(ang * 9.0f + i);
+            float rr = JQ_BUBBLE_R * wob;
+            float a = fabsf(d - rr) < 0.9f ? 1.0f - fabsf(d - rr) / 0.9f : 0;
+            if (a > 0) px = fg_ink(px, 255, a * 0.75f);
+            float inner = fabsf(d - rr * 0.55f) < 0.8f
+                        ? 1.0f - fabsf(d - rr * 0.55f) / 0.8f : 0;
+            if (inner > 0 && sinf(ang * 6.0f + i) > 0.1f)
+                px = fg_ink(px, 255, inner * 0.55f); /* pontilhado */
+        }
+    }
+    return px; /* grade ate a borda, sem moldura por cima */
+}
+
+/* curva quadratica suave (distancia amostrada): traco organico do mockup */
+static float fg_quad(int lx, int ly, float x0, float y0, float cx, float cy,
+                     float x1, float y1, float w) {
+    float best = 1e9f, px0 = x0, py0 = y0;
+    for (int i = 1; i <= 20; i++) {
+        float t = i / 20.0f, u = 1.0f - t;
+        float x = u * u * x0 + 2 * u * t * cx + t * t * x1;
+        float y = u * u * y0 + 2 * u * t * cy + t * t * y1;
+        float vx = x - px0, vy = y - py0;
+        float len2 = vx * vx + vy * vy;
+        float s = len2 > 0 ? ((lx - px0) * vx + (ly - py0) * vy) / len2 : 0;
+        if (s < 0) s = 0;
+        if (s > 1) s = 1;
+        float d = fg_dist(lx, ly, px0 + s * vx, py0 + s * vy);
+        if (d < best) best = d;
+        px0 = x; py0 = y;
+    }
+    if (best >= w) return 0.0f;
+    float a = 1.0f - best / w;
+    return a * a * (3.0f - 2.0f * a);
+}
+/* elipse inclinada (orelha caida): valor normalizado <1 dentro */
+static float fg_rot_n(int lx, int ly, float cx, float cy, float rx, float ry,
+                      float deg) {
+    float r = deg * 0.0174533f, c = cosf(r), s = sinf(r);
+    float dx = lx - cx, dy = ly - cy;
+    float u = (dx * c + dy * s) / rx, v = (-dx * s + dy * c) / ry;
+    return sqrtf(u * u + v * v);
+}
+/* cabeca fofa: superelipse de bochecha cheia e queixo mais estreito */
+static float fg_head_n(int lx, int ly, float cx, float cy, float rx, float ry) {
+    float t = (ly - cy) / ry;
+    float rx_eff = rx * (t > 0 ? 1.0f - 0.16f * t * t : 1.0f + 0.02f * (-t));
+    float dx = fabsf((lx - cx) / rx_eff), dy = fabsf(t);
+    return powf(powf(dx, 2.5f) + powf(dy, 2.5f), 0.4f);
+}
+/* orelha: larga em cima, afunila na ponta de baixo */
+static float fg_ear_n(int lx, int ly, float cx, float cy, float deg) {
+    float r = deg * 0.0174533f, c = cosf(r), sn = sinf(r);
+    float dx = lx - cx, dy = ly - cy;
+    float u = dx * c + dy * sn, v = -dx * sn + dy * c;
+    float rx = 20.0f * (v > 0 ? 1.0f - 0.30f * (v / 39.0f) : 1.0f + 0.06f * (v / 39.0f));
+    float a = u / rx, b = v / 39.0f;
+    return sqrtf(a * a + b * b);
+}
+static float fg_outline(float n, float w) {
+    float d = fabsf(n - 1.0f);
+    if (d >= w) return 0.0f;
+    float a = 1.0f - d / w;
+    return a * a * (3.0f - 2.0f * a);
+}
+
+static uint16_t fg_squeeze_pixel(int lx0, int ly0) {
+    /* tela toda, sem moldura (Ti, 27/12): face ampliada 1.15x em
+     * volta do centro, reconhecivel e encostando nas bordas */
+    lx0 = 116 + (int)((lx0 - 116) / 1.15f);
+    int ly = 122 + (int)((ly0 + 16 - 122) / 1.15f);
+    uint16_t px = 0;
+    float amt = s_fg.squeeze.amount;
+    int side = s_fg.squeeze.side;
+    jq_squeeze_mood_t mood = s_fg.squeeze.mood;
+    int lx = lx0;
+    if (side < 0) { lx = 232 - lx0; side = 1; } /* desenho espelhado */
+    float sh = amt * 3.0f;                      /* cabeca pende um tiquinho */
+    int squeezed = amt > 0.25f || mood == JQ_SQ_ANGRY;
+
+    /* cabeca: preenchimento com luz suave no topo-esquerda */
+    {
+        float n = fg_head_n(lx, ly, 116 + sh, 138, 63, 58);
+        if (n < 1.0f) {
+            float glow = fg_dist(lx, ly, 88 + sh, 100);
+            int shade = 10 + (ly - 80) * 14 / 116
+                      + (glow < 70 ? (int)(26 * (1.0f - glow / 70.0f)) : 0);
+            px = fg_ink(px, shade, 0.95f);
+        }
+        float a = fg_outline(n, 0.024f);
+        if (a > 0) px = fg_ink(px, 245, a);
+    }
+    /* orelhas caidas inclinadas, na frente das laterais (mockup 03) */
+    for (int e = 0; e < 2; e++) {
+        float cx = (e ? 184 : 48) + sh, cy = e ? 131 : 135;
+        float deg = e ? -26.0f : 25.0f;
+        float n = fg_ear_n(lx, ly, cx, cy, deg);
+        if (n < 1.0f) {
+            int shade = 20 + (ly - 92) * 34 / 84;   /* ponta mais clara */
+            if (shade > 58) shade = 58;
+            if (shade < 16) shade = 16;
+            px = fg_ink(px, shade, 0.96f);
+        }
+        float a = fg_outline(n, 0.045f);
+        if (a > 0) px = fg_ink(px, 245, a);
+        /* linha interna da orelha */
+        float in = e ? fg_quad(lx, ly, 174 + sh, 106, 167 + sh, 135, 176 + sh, 161, 1.2f)
+                     : fg_quad(lx, ly, 58 + sh, 110, 65 + sh, 139, 56 + sh, 165, 1.2f);
+        if (in > 0) px = fg_ink(px, 165, in * 0.8f);
+    }
+    /* bochecha apertada: volume macio saindo do lado, pregas suaves.
+     * So ela amassa — o resto do rosto fica bonito e inteiro. */
+    if (amt > 0.08f) {
+        float cx = 146 + sh + amt * 11, cy = 149;
+        float n = fg_rot_n(lx, ly, cx, cy, 16 + amt * 13, 14 + amt * 10, -12.0f);
+        if (n < 1.0f) {
+            float glow = fg_dist(lx, ly, cx + 8, cy - 8);
+            int shade = 34 + (glow < 34 ? (int)(30 * (1.0f - glow / 34.0f)) : 0);
+            px = fg_ink(px, shade, 0.92f);
+        }
+        float a = fg_outline(n, 0.05f);
+        if (a > 0 && lx > cx - 4) px = fg_ink(px, 245, a);
+        float crease = fg_quad(lx, ly, cx - 6, cy - 13, cx + 8, cy - 15,
+                               cx + 16, cy - 8, 1.2f);
+        crease = fmaxf(crease, fg_quad(lx, ly, cx - 4, cy + 15, cx + 8, cy + 17,
+                                       cx + 15, cy + 10, 1.2f));
+        crease = fmaxf(crease, fg_quad(lx, ly, cx + 4, cy + 2, cx + 12, cy + 6,
+                                       cx + 13, cy + 14, 1.1f));
+        if (crease > 0) px = fg_ink(px, 205, crease * amt);
+        for (int k = 0; k < 3; k++) { /* risquinhos de aperto */
+            float r = fg_seg(lx, ly, 204, 168 + k * 7, 214, 164 + k * 8, 1.1f);
+            if (r > 0) px = fg_ink(px, 245, r * amt);
+        }
+    }
+    /* focinho macio + narizinho inclinado */
+    {
+        float n = fg_ellipse_n(lx, ly, 106 + sh, 153, 35, 22);
+        float a = fg_outline(n, 0.045f);
+        if (a > 0 && ly < 156 && lx < 142 + sh) px = fg_ink(px, 225, a * 0.9f);
+        float nose = fg_rot_n(lx, ly, 103 + sh, 147, 11.5f, 8.0f, -8.0f);
+        if (nose < 1.0f) px = fg_ink(px, 8, 0.95f);
+        a = fg_outline(nose, 0.1f);
+        if (a > 0) px = fg_ink(px, 245, a);
+        float hn = fg_ellipse_n(lx, ly, 99 + sh, 143.5f, 4.2f, 2.0f);
+        if (hn < 1.0f) px = fg_ink(px, 235, 0.85f);
+        static const int dots[6][2] = { {84,160},{92,165},{80,166},
+                                        {126,160},{134,164},{120,166} };
+        for (int i = 0; i < 6; i++)
+            if (fg_dist(lx, ly, dots[i][0] + sh, dots[i][1]) < 1.25f)
+                px = gray565(145);
+        float ph = fg_quad(lx, ly, 103 + sh, 155, 102 + sh, 163, 105 + sh, 170, 1.2f);
+        if (ph > 0) px = fg_ink(px, 220, ph);
+    }
+    /* boca em curva: sorriso no carinho, ondulada puxada na careta */
+    {
+        float a;
+        if (mood == JQ_SQ_HAPPY) {
+            a = fg_quad(lx, ly, 84 + sh, 166, 105 + sh, 182, 128 + sh, 166, 1.5f);
+            float tg = fg_ellipse_n(lx, ly, 106 + sh, 176, 8, 6);
+            if (tg < 1.0f && ly > 172) px = fg_ink(px, 120, 0.9f);
+            float ta = fg_outline(tg, 0.14f);
+            if (ta > 0 && ly > 171) px = fg_ink(px, 220, ta);
+        } else if (squeezed) {
+            a = fg_quad(lx, ly, 80 + sh, 170, 98 + sh, 181, 120 + sh, 174, 1.5f);
+            a = fmaxf(a, fg_quad(lx, ly, 120 + sh, 174, 140 + sh, 168,
+                                 150 + sh, 161, 1.5f));
+            a = fmaxf(a, fg_quad(lx, ly, 150 + sh, 161, 157 + sh, 165,
+                                 158 + sh, 172, 1.2f)); /* preguinha do canto */
+        } else {
+            a = fg_quad(lx, ly, 90 + sh, 168, 105 + sh, 176, 122 + sh, 168, 1.4f);
+        }
+        if (a > 0) px = fg_ink(px, 245, a);
+    }
+    /* olhos e sobrancelhas por humor, tudo em curva */
+    if (mood == JQ_SQ_HAPPY) {
+        float a = fg_quad(lx, ly, 70 + sh, 124, 84 + sh, 112, 98 + sh, 124, 1.8f);
+        a = fmaxf(a, fg_quad(lx, ly, 134 + sh, 124, 148 + sh, 112, 162 + sh, 124, 1.8f));
+        a = fmaxf(a, fg_quad(lx, ly, 72 + sh, 104, 84 + sh, 99, 96 + sh, 104, 1.3f));
+        a = fmaxf(a, fg_quad(lx, ly, 136 + sh, 104, 148 + sh, 99, 160 + sh, 104, 1.3f));
+        /* bochechinhas de alegria */
+        a = fmaxf(a, fg_quad(lx, ly, 64 + sh, 146, 72 + sh, 151, 82 + sh, 150, 1.2f) * 0.7f);
+        a = fmaxf(a, fg_quad(lx, ly, 150 + sh, 150, 160 + sh, 151, 168 + sh, 146, 1.2f) * 0.7f);
+        if (a > 0) px = fg_ink(px, 245, a);
+        float hx = 158, hy = 90 - fmodf(s_t * 9.0f, 18.0f);
+        float ha = fg_quad(lx, ly, hx, hy + 3, hx - 8, hy - 5, hx - 4, hy - 9, 1.4f);
+        ha = fmaxf(ha, fg_quad(lx, ly, hx - 4, hy - 9, hx, hy - 10, hx, hy + 3, 1.4f));
+        ha = fmaxf(ha, fg_quad(lx, ly, hx, hy + 3, hx + 8, hy - 5, hx + 4, hy - 9, 1.4f));
+        ha = fmaxf(ha, fg_quad(lx, ly, hx + 4, hy - 9, hx, hy - 10, hx, hy + 3, 1.4f));
+        ha = fmaxf(ha, fg_quad(lx, ly, hx - 7, hy - 2, hx - 4, hy + 5, hx, hy + 9, 1.4f));
+        ha = fmaxf(ha, fg_quad(lx, ly, hx + 7, hy - 2, hx + 4, hy + 5, hx, hy + 9, 1.4f));
+        if (ha > 0) px = fg_ink(px, 245, ha);
+    } else if (squeezed) {
+        /* olho esquerdo meio fechado, branco, com prega embaixo */
+        float n = fg_ellipse_n(lx, ly, 84 + sh, 125, 11, 6.5f);
+        if (n < 1.0f && ly >= 122) px = gray565(242);
+        float a = fg_quad(lx, ly, 70 + sh, 121, 84 + sh, 115, 99 + sh, 120, 1.8f);
+        a = fmaxf(a, fg_quad(lx, ly, 74 + sh, 133, 86 + sh, 138, 97 + sh, 132, 1.2f) * 0.8f);
+        a = fmaxf(a, fg_quad(lx, ly, 72 + sh, 107, 84 + sh, 102, 96 + sh, 106, 1.3f));
+        /* olho direito apertadinho + rugas na testa */
+        a = fmaxf(a, fg_quad(lx, ly, 133 + sh, 127, 148 + sh, 117, 163 + sh, 125, 1.9f));
+        a = fmaxf(a, fg_quad(lx, ly, 138 + sh, 132, 149 + sh, 126, 159 + sh, 131, 1.2f) * 0.85f);
+        a = fmaxf(a, fg_quad(lx, ly, 123 + sh, 109, 138 + sh, 100, 154 + sh, 107, 1.4f));
+        a = fmaxf(a, fg_quad(lx, ly, 129 + sh, 115, 140 + sh, 109, 151 + sh, 114, 1.2f) * 0.8f);
+        if (a > 0) px = fg_ink(px, 245, a);
+    } else {
+        for (int e = 0; e < 2; e++) {
+            float cx = (e ? 148 : 84) + sh;
+            float n = fg_ellipse_n(lx, ly, cx, 120, 6.5f, 7.5f);
+            if (n < 1.0f) px = gray565(242);
+            if (fg_dist(lx, ly, cx - 2, 117) < 1.8f) px = gray565(30);
+            float a = fg_quad(lx, ly, cx - 12, 106, cx, 101, cx + 12, 106, 1.3f);
+            if (a > 0) px = fg_ink(px, 225, a);
+        }
+    }
+    /* balaozinho de reclamacao (mockup 03) */
+    if (amt > 0.45f) {
+        if (in_rrect(lx, ly, 122, 48, 194, 82, 12)) {
+            int edge = !in_rrect(lx, ly, 124, 50, 192, 80, 11);
+            px = edge ? gray565(245) : 0;
+        }
+        float tail = fg_seg(lx, ly, 140, 82, 138, 94, 1.3f);
+        tail = fmaxf(tail, fg_seg(lx, ly, 154, 82, 138, 94, 1.3f));
+        if (tail > 0) px = fg_ink(px, 245, tail);
+        if (text_hit("O, SO!", 158, 59, 2, lx, ly)) px = gray565(245);
+        if (lx >= 134 && lx <= 138 && ly >= 54 && ly <= 56) px = gray565(245);
+        if (lx >= 135 && lx <= 137 && ly == 53) px = gray565(245);
+    }
+    return px;
+}
+
+/* ---------- Fidgets V2: spinner / violao / catraca ----------
+ * Requisitos do Ti: spinner com inercia igual ao real (freio do dedo
+ * no nucleo), corda vibrando, catraca fluida com sensacao no pino. */
+
+/* sem doguinho nos fidgets (Ti, 25/12): so a animacao do fidget.
+ * Excecao: Apertar o Juquinha, que e a propria face. */
+
+/* SDF do corpo do spinner (3 lobulos + centro + bracos) num angulo */
+static float fg_spinner_sdf(int lx, int ly, float angle) {
+    float best = fg_dist(lx, ly, JQ_SPINNER_CX, JQ_SPINNER_CY) - 40.0f;
+    for (int i = 0; i < 3; i++) {
+        float a = angle + i * 2.0943951f;
+        float cx = JQ_SPINNER_CX + cosf(a) * 68.0f;
+        float cy = JQ_SPINNER_CY + sinf(a) * 68.0f;
+        float d = fg_dist(lx, ly, cx, cy) - 40.0f;
+        if (d < best) best = d;
+        /* braco: capsula centro->lobulo afinando (aprox. largura 23) */
+        float vx = cx - JQ_SPINNER_CX, vy = cy - JQ_SPINNER_CY;
+        float t = ((lx - JQ_SPINNER_CX) * vx + (ly - JQ_SPINNER_CY) * vy)
+                / (vx * vx + vy * vy);
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        d = fg_dist(lx, ly, JQ_SPINNER_CX + t * vx, JQ_SPINNER_CY + t * vy)
+          - (31.0f - 4.0f * t);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+static uint16_t fg_spinner_pixel(int lx, int ly) {
+    uint16_t px = 0;
+    float angle = s_fg.spinner.angle, vel = s_fg.spinner.vel;
+    float speed = fabsf(vel);
+    /* rastro de giro: fantasmas atras, intensidade pela velocidade */
+    if (speed > 2.0f) {
+        for (int g = 3; g >= 1; g--) {
+            float ga = angle - vel * 0.022f * g;
+            float sdf = fg_spinner_sdf(lx, ly, ga);
+            float a = fabsf(sdf) < 0.9f ? 1.0f - fabsf(sdf) / 0.9f : 0;
+            float fade = (speed > 16.0f ? 0.5f : speed / 32.0f) / g;
+            if (a > 0) px = fg_ink(px, 255, a * fade);
+        }
+    }
+    /* corpo: so o contorno fino, sem preenchimento (traco branco, sem texto) */
+    float sdf = fg_spinner_sdf(lx, ly, angle);
+    float a = fabsf(sdf) < 0.95f ? 1.0f - fabsf(sdf) / 0.95f : 0;
+    if (a > 0) px = fg_ink(px, 255, a);
+    /* rolamentos dos lobulos: aneis + bolinhas girando */
+    for (int i = 0; i < 3; i++) {
+        float la = angle + i * 2.0943951f;
+        float cx = JQ_SPINNER_CX + cosf(la) * 68.0f;
+        float cy = JQ_SPINNER_CY + sinf(la) * 68.0f;
+        a = fg_ring(lx, ly, cx, cy, 24, 0.9f);
+        if (a > 0) px = fg_ink(px, 255, a);
+        a = fg_ring(lx, ly, cx, cy, 12, 0.85f);
+        if (a > 0) px = fg_ink(px, 255, a);
+        for (int b = 0; b < 8; b++) {
+            float ba = angle * 1.6f + b * 0.7853981f;
+            float bx = cx + cosf(ba) * 18.0f, by = cy + sinf(ba) * 18.0f;
+            if (fg_dist(lx, ly, bx, by) < 1.7f) px = gray565(255);
+        }
+    }
+    /* centro: tampa do rolamento central girando com o corpo */
+    a = fg_ring(lx, ly, JQ_SPINNER_CX, JQ_SPINNER_CY, 37, 0.95f);
+    if (a > 0) px = fg_ink(px, 255, a);
+    a = fg_ring(lx, ly, JQ_SPINNER_CX, JQ_SPINNER_CY, 12, 0.9f);
+    if (a > 0) px = fg_ink(px, 255, a);
+    for (int b = 0; b < 6; b++) { /* parafusinhos da tampa */
+        float ba = angle + b * 1.0471976f;
+        float bx = JQ_SPINNER_CX + cosf(ba) * 26.0f;
+        float by = JQ_SPINNER_CY + sinf(ba) * 26.0f;
+        if (fg_dist(lx, ly, bx, by) < 1.8f) px = gray565(255);
+    }
+    if (fg_dist(lx, ly, JQ_SPINNER_CX, JQ_SPINNER_CY) < 2.6f)
+        px = gray565(255);
+    return px;
+}
+
+static uint16_t fg_guitar_pixel(int lx, int ly) {
+    uint16_t px = 0;
+    /* boca do violao (Ti, 25/12): circulo centrado, cordas por cima,
+     * como olhar de frente pra boca. Roseta em aneis + tampo discreto. */
+    {
+        float bcx = 116.0f, bcy = (JQ_STRING_Y0 + JQ_STRING_Y1) / 2.0f;
+        float a = fg_ring(lx, ly, bcx, bcy, 92, 0.95f);  /* borda da boca */
+        if (a > 0) px = fg_ink(px, 255, a);
+        a = fg_ring(lx, ly, bcx, bcy, 103, 0.8f);         /* roseta pontilhada */
+        if (a > 0) {
+            float ang = atan2f((float)ly - bcy, (float)lx - bcx);
+            if (sinf(ang * 36.0f) > 0.35f) px = fg_ink(px, 255, a * 0.8f);
+        }
+        if (a > 0) px = fg_ink(px, 255, a);
+    }
+    for (int i = 0; i < JQ_STRING_COUNT; i++) {
+        int sx = JQ_STRING_X0 + i * JQ_STRING_DX;
+        float w = 0.62f - i * 0.06f; /* corda grave um tiquinho mais grossa */
+        if (ly >= JQ_STRING_Y0 && ly <= JQ_STRING_Y1
+            && lx > sx - 14 && lx < sx + 14) {
+            float off = jq_string_offset(&s_fg, i, ly);
+            /* eco cinza da vibracao (mockup 06) */
+            float d_echo = fabsf((float)lx - (sx + off * 0.55f));
+            if (d_echo < w + 1.2f && fabsf(off) > 0.8f && (ly % 4) < 2)
+                px = fg_ink(px, 255, 0.4f * (1.0f - d_echo / (w + 1.2f)));
+            float d = fabsf((float)lx - (sx + off));
+            if (d < w + 0.55f) {
+                float a = 1.0f - d / (w + 0.55f);
+                px = fg_ink(px, 255, a);
+            }
+        }
+        /* sem rotulo de nota (sem texto) */
+    }
+    return px;
+}
+
+static uint16_t fg_ratchet_pixel(int lx, int ly) {
+    /* Catraca em traco branco: so o essencial em
+     * traco branco fino no preto — roda dentada, um anel interno,
+     * cubo pequeno e lingueta simples. Sem raios, sem pontinhos,
+     * sem texto, sem enfeite. Tudo dentro da tela: a lingueta nao
+     * encosta mais na borda (antes o pivo ficava cortado). */
+    uint16_t px = 0;
+    float angle = s_fg.ratchet.angle;
+    float dx = (float)lx - JQ_RATCHET_CX, dy = (float)ly - JQ_RATCHET_CY;
+    float d = sqrtf(dx * dx + dy * dy);
+    float ang = atan2f(dy, dx);
+    /* dente de serra de verdade: rampa longa subindo, queda seca */
+    float phase = (ang - angle) * (float)JQ_RATCHET_TEETH / 6.2831853f;
+    float frac = phase - floorf(phase);
+    float profile = frac < 0.82f ? frac / 0.82f
+                                 : 1.0f - (frac - 0.82f) / 0.18f;
+    float r_out = 93.0f + 14.0f * profile; /* ponta 107, tela toda */
+    float a = fabsf(d - r_out) < 0.95f ? 1.0f - fabsf(d - r_out) / 0.95f : 0;
+    if (a > 0) px = fg_ink(px, 255, a);
+    /* um unico anel interno fino (corpo da roda) */
+    a = fg_ring(lx, ly, JQ_RATCHET_CX, JQ_RATCHET_CY, 80, 0.85f);
+    if (a > 0) px = fg_ink(px, 255, a * 0.9f);
+    /* cubo: anel pequeno + ponto central, nada mais */
+    a = fg_ring(lx, ly, JQ_RATCHET_CX, JQ_RATCHET_CY, 15, 0.9f);
+    if (a > 0) px = fg_ink(px, 255, a);
+    if (d < 2.0f) px = gray565(255);
+    /* lingueta simples no topo-direita, TODA dentro da tela:
+     * pivo em (196,44), dentro do circulo da tela, e ponta
+     * encostando nos dentes; levanta na rampa, cai com snap. */
+    float lift = s_fg.ratchet.pawl_lift;
+    float pivot_x = 196.0f, pivot_y = 44.0f;
+    /* ponta base sobre os dentes (raio ~100 a -68 graus) */
+    float tip_x = 156.0f - lift * 3.0f;
+    float tip_y = 18.0f - lift * 7.0f; /* levanta pra fora do dente */
+    /* corpo: capsula fina pivo->ponta, so contorno */
+    {
+        float vx = tip_x - pivot_x, vy = tip_y - pivot_y;
+        float t = ((lx - pivot_x) * vx + (ly - pivot_y) * vy)
+                / (vx * vx + vy * vy);
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        float pd = fg_dist(lx, ly, pivot_x + t * vx, pivot_y + t * vy);
+        float pw = 7.0f - 3.5f * t; /* afina ate a ponta */
+        float pa = fabsf(pd - pw) < 0.9f ? 1.0f - fabsf(pd - pw) / 0.9f : 0;
+        if (pa > 0) px = fg_ink(px, 255, pa);
+    }
+    /* pino do pivo: anelzinho + ponto */
+    a = fg_ring(lx, ly, pivot_x, pivot_y, 4.2f, 0.9f);
+    if (a > 0) px = fg_ink(px, 255, a);
+    if (fg_dist(lx, ly, pivot_x, pivot_y) < 1.5f) px = gray565(255);
+    /* tec recente: risquinhos no contato (sem texto) */
+    uint32_t now = fg_now_ms();
+    if (now - s_fg.ratchet.last_tec_ms < 420 && s_fg.ratchet.tec_total > 0) {
+        float fade = 1.0f - (now - s_fg.ratchet.last_tec_ms) / 420.0f;
+        for (int k = 0; k < 3; k++) {
+            float sa = -1.15f + k * 0.5f;
+            float x0 = tip_x + cosf(sa) * 8, y0 = tip_y + sinf(sa) * 8;
+            float x1 = tip_x + cosf(sa) * 14, y1 = tip_y + sinf(sa) * 14;
+            float sa2 = fg_seg(lx, ly, x0, y0, x1, y1, 0.95f);
+            if (sa2 > 0) px = fg_ink(px, 255, sa2 * fade);
+        }
+    }
+    return px;
+}
+
+/* bolinha solta (mockup 09): arena circular, rastro fantasma, bolinha
+ * brilhante rebatendo na borda. Sem doguinho, so a animacao. */
+static uint16_t fg_ball_pixel(int lx, int ly) {
+    uint16_t px = 0;
+    const jq_ball_fidget_t *b = &s_fg.ball;
+    uint32_t now = fg_now_ms();
+    /* efeito de impacto (Ti: bateu na parede, tem efeito): squash na
+     * bolinha + flash em arco na parede + particulas no contato,
+     * tudo proporcional a forca da batida, traco branco fino. */
+    uint32_t bounce_age = now - b->last_bounce_ms;
+    float fx = 0.0f; /* 0..1 intensidade do efeito agora */
+    if (b->bounce_total > 0 && bounce_age < 460)
+        fx = (1.0f - bounce_age / 460.0f) * (0.35f + 0.65f * b->last_impact);
+    float nx = b->impact_nx, ny = b->impact_ny;
+    float nl = sqrtf(nx * nx + ny * ny);
+    if (nl < 0.001f) { /* seed antigo/sem normal: usa direcao do centro */
+        nx = b->x - JQ_BALL_CX; ny = b->y - JQ_BALL_CY;
+        nl = sqrtf(nx * nx + ny * ny);
+        if (nl < 0.001f) { nx = 1.0f; ny = 0.0f; nl = 1.0f; }
+    }
+    nx /= nl; ny /= nl;
+    /* rastro: fantasmas atras, somem com a idade */
+    float speed = sqrtf(b->vx * b->vx + b->vy * b->vy);
+    if (speed > 40.0f) {
+        for (int k = 1; k < JQ_BALL_TRAIL; k++) {
+            int idx = (b->trail_head - k + JQ_BALL_TRAIL * 2) % JQ_BALL_TRAIL;
+            float gx = b->trail_x[idx], gy = b->trail_y[idx];
+            float gd = fg_dist(lx, ly, gx, gy);
+            float fade = (1.0f - (float)k / JQ_BALL_TRAIL) * 0.5f;
+            float a = fabsf(gd - JQ_BALL_R) < 0.85f
+                    ? 1.0f - fabsf(gd - JQ_BALL_R) / 0.85f : 0;
+            if (a > 0 && (k % 2) == 0) px = fg_ink(px, 255, a * fade);
+        }
+    }
+    /* sem anel de arena: a parede e a propria borda da tela */
+    float a;
+    if (fx > 0.0f) {
+        float t = bounce_age / 460.0f; /* 0..1 vida do efeito */
+        float cxp = JQ_BALL_CX + nx * JQ_BALL_ARENA_R;
+        float cyp = JQ_BALL_CY + ny * JQ_BALL_ARENA_R;
+        float base_ang = atan2f(ny, nx);
+        /* flash em arco na parede: trecho da borda acende no contato
+         * e vai apagando/encolhendo (sem virar moldura permanente) */
+        {
+            float d = fg_dist(lx, ly, JQ_BALL_CX, JQ_BALL_CY);
+            float ang = atan2f((float)ly - JQ_BALL_CY, (float)lx - JQ_BALL_CX);
+            float da = ang - base_ang;
+            while (da > 3.14159f) da -= 6.28318f;
+            while (da < -3.14159f) da += 6.28318f;
+            float half = (0.10f + 0.30f * b->last_impact) * (1.0f - t * 0.55f);
+            if (fabsf(da) < half) {
+                float rr = JQ_BALL_ARENA_R - 1.5f;
+                float aa = fabsf(d - rr) < 1.6f ? 1.0f - fabsf(d - rr) / 1.6f : 0;
+                float fall = 1.0f - fabsf(da) / half;
+                if (aa > 0) px = fg_ink(px, 255, aa * fall * fx);
+            }
+        }
+        /* anel de choque saindo do ponto de contato pra dentro */
+        {
+            float rr = 4.0f + t * (16.0f + 22.0f * b->last_impact);
+            float aa = fg_ring(lx, ly, cxp, cyp, rr, 0.85f);
+            if (aa > 0) px = fg_ink(px, 255, aa * (1.0f - t) * 0.85f);
+        }
+        /* particulas: risquinhos voando pra dentro, leque no contato */
+        int npart = 5 + (int)(b->last_impact * 5.0f); /* batida forte: mais */
+        for (int k = 0; k < npart; k++) {
+            float spread = (npart > 1) ? (float)k / (npart - 1) - 0.5f : 0.0f;
+            float sa = base_ang + 3.14159f + spread * 1.9f
+                     + ((k * 37 + b->bounce_total * 13) % 10 - 5) * 0.03f;
+            float reach = (13.0f + (k % 3) * 9.0f) * (0.6f + b->last_impact);
+            float pr = 3.0f + reach * t;
+            float pxp = cxp + cosf(sa) * pr;
+            float pyp = cyp + sinf(sa) * pr + 8.0f * t * t; /* cai um tiquinho */
+            float tl = 5.0f * (1.0f - t * 0.45f);
+            float aa = fg_seg(lx, ly, pxp, pyp,
+                              pxp + cosf(sa) * tl, pyp + sinf(sa) * tl, 0.95f);
+            if (aa > 0) px = fg_ink(px, 255, aa * (1.0f - t * t));
+        }
+    }
+    /* pegada na mao: anel externo acende (soltar arremessa) */
+    if (b->grabbing) {
+        a = fg_ring(lx, ly, b->x, b->y, JQ_BALL_R + 5, 0.85f);
+        if (a > 0) px = fg_ink(px, 255, a);
+    }
+    /* bolinha: contorno fino + pontinho, com SQUASH no impacto:
+     * achata contra a parede (eixo normal) e estica de lado, com
+     * rebound elastico curto. Sem impacto, circulo normal. */
+    {
+        float dx = (float)lx - b->x, dy = (float)ly - b->y;
+        float rn = (float)JQ_BALL_R, rt = (float)JQ_BALL_R;
+        if (fx > 0.0f && !b->grabbing) {
+            float t = bounce_age / 460.0f;
+            /* squash maximo no comeco, oscila e assenta (mola) */
+            float sq = fx * cosf(t * 9.0f) * (1.0f - t);
+            rn = JQ_BALL_R * (1.0f - 0.34f * sq);
+            rt = JQ_BALL_R * (1.0f + 0.24f * sq);
+        }
+        float un = (dx * nx + dy * ny) / rn;   /* eixo da parede */
+        float ut = (-dx * ny + dy * nx) / rt;  /* eixo de lado */
+        float en = sqrtf(un * un + ut * ut);
+        float w = 0.95f / (float)JQ_BALL_R;
+        a = fabsf(en - 1.0f) < w ? 1.0f - fabsf(en - 1.0f) / w : 0;
+        if (a > 0) px = fg_ink(px, 255, a);
+        if (fg_dist(lx, ly, b->x - 5, b->y - 6) < 1.8f) px = gray565(255);
+    }
+    return px;
+}
+
+/* labirinto circular (mockup 10, branco sobre preto):
+ * aneis luminosos com abertura, bolinha pequena nos corredores, alvo
+ * no centro. Chegou: faiscas + "CHEGOU!" e nasce variacao nova. */
+static uint16_t fg_maze_pixel(int lx, int ly) {
+    uint16_t px = 0;
+    const jq_maze_fidget_t *m = &s_fg.maze;
+    uint32_t now = fg_now_ms();
+    float d = fg_dist(lx, ly, JQ_MAZE_CX, JQ_MAZE_CY);
+    float ang = atan2f((float)ly - JQ_MAZE_CY, (float)lx - JQ_MAZE_CX);
+    for (int i = 1; i < JQ_MAZE_RINGS; i++) { /* anel 0: parede e a borda, sem linha */
+        float rw = jq_maze_ring_r[i];
+        if (fabsf(d - rw) > 4.0f) continue;
+        float gap_half = jq_maze_gap_half(i);
+        if (gap_half > 0.0f) {
+            float da = ang - m->gap_angle[i];
+            while (da > 3.14159f) da -= 6.28318f;
+            while (da < -3.14159f) da += 6.28318f;
+            if (fabsf(da) < gap_half) continue; /* abertura */
+        }
+        float a = fg_ring(lx, ly, JQ_MAZE_CX, JQ_MAZE_CY, rw, 0.9f);
+        if (a > 0) px = fg_ink(px, 255, a);
+    }
+    /* alvo no centro: anelzinho + ponto, pulsa devagar */
+    float pulse = 0.75f + 0.25f * sinf(s_t * 2.4f);
+    float a = fg_ring(lx, ly, JQ_MAZE_CX, JQ_MAZE_CY, 7.5f, 0.85f);
+    if (a > 0) px = fg_ink(px, 255, a * pulse);
+    if (d < 2.2f) px = fg_ink(px, 255, pulse);
+    /* bolinha: contorno fino + pontinho (traco branco, sem texto) */
+    float bd = fg_dist(lx, ly, m->x, m->y);
+    a = fabsf(bd - JQ_MAZE_BALL_R) < 0.85f
+      ? 1.0f - fabsf(bd - JQ_MAZE_BALL_R) / 0.85f : 0;
+    if (a > 0) px = fg_ink(px, 255, a);
+    if (fg_dist(lx, ly, m->x - 1.8f, m->y - 2.2f) < 1.1f)
+        px = gray565(255);
+    /* comemoracao: aneis expandindo + faiscas + texto */
+    if (m->celebrating) {
+        float prog = (float)(now - m->won_ms) / (float)JQ_MAZE_CELEBRATE_MS;
+        for (int k = 0; k < 3; k++) {
+            float rr = 10.0f + prog * 100.0f - k * 18.0f;
+            if (rr < 4.0f) continue;
+            float ra = fg_ring(lx, ly, JQ_MAZE_CX, JQ_MAZE_CY, rr, 0.85f);
+            if (ra > 0) px = fg_ink(px, 255, ra * (1.0f - prog) * 0.8f);
+        }
+        for (int k = 0; k < 8; k++) {
+            float sa = k * 0.785f + prog * 1.5f;
+            float r0 = 14.0f + prog * 26.0f;
+            float fa = fg_seg(lx, ly, JQ_MAZE_CX + cosf(sa) * r0,
+                              JQ_MAZE_CY + sinf(sa) * r0,
+                              JQ_MAZE_CX + cosf(sa) * (r0 + 7),
+                              JQ_MAZE_CY + sinf(sa) * (r0 + 7), 1.1f);
+            if (fa > 0) px = fg_ink(px, 255, fa * (1.0f - prog));
+        }
+        /* sem texto (traco branco, sem texto): so aneis e risquinhos */
+    }
+    return px;
+}
+
+
+/* ziper (27/12/2026): fitas abrindo em V acima do cursor, dentes
+ * intercalados abaixo, cursor com puxador bem legivel. Branco em
+ * linha sobre preto, tela limpa, centrado no aro. Puxar pra baixo
+ * abre, pra cima fecha (nucleo em fidget.c). */
+/* afastamento da fita em relacao ao centro: fechada embaixo do cursor,
+ * abrindo em V acima dele, sem sair do circulo da tela */
+static float fg_zipper_tape_off(float cursor_y, int ly, int outer) {
+    float off = outer ? 26.0f : 4.0f;
+    float dy = cursor_y - (float)ly;
+    if (dy > 0) off += dy * (outer ? 0.40f : 0.38f);
+    float cap = outer ? 94.0f : 70.0f;
+    if (off > cap) off = cap;
+    float ry = (float)ly - 116.0f;
+    float room = 116.0f * 116.0f - ry * ry;
+    float max_ax = room > 0 ? sqrtf(room) - 2.0f : 0.0f;
+    if (off > max_ax) off = max_ax;
+    return off;
+}
+static uint16_t fg_zipper_pixel(int lx, int ly) {
+    /* Duas fileiras de tracinhos brancos em V,
+     * cursor quadradinho no meio, preto puro atras. Sem fita
+     * preenchida, sem costura, sem sombra. */
+    uint16_t px = 0;
+    const jq_zipper_fidget_t *z = &s_fg.zipper;
+    float cy = jq_zipper_cursor_y(&s_fg);
+    /* dentes: tracinhos curtos; abertos acompanham o V acima do
+     * cursor, fechados intercalados cruzando o centro abaixo */
+    {
+        float pitch = (float)(JQ_ZIPPER_BOTTOM_Y - JQ_ZIPPER_TOP_Y)
+                    / (float)JQ_ZIPPER_TEETH;
+        for (int i = 0; i < JQ_ZIPPER_TEETH; i++) {
+            for (int side = -1; side <= 1; side += 2) {
+                float yy = JQ_ZIPPER_TOP_Y + (i + 0.5f) * pitch
+                         + (side > 0 ? pitch * 0.5f : 0.0f);
+                if (yy > JQ_ZIPPER_BOTTOM_Y + 2.0f) continue;
+                if (fabsf((float)ly - yy) > 5.0f) continue;
+                float x0, x1;
+                if (yy < cy - 13.0f) { /* aberto: tracinho no V */
+                    float inner = fg_zipper_tape_off(cy, (int)yy, 0);
+                    x0 = JQ_ZIPPER_CX + side * (inner + 10.0f);
+                    x1 = JQ_ZIPPER_CX + side * (inner - 3.0f);
+                    if (side < 0 && x1 > JQ_ZIPPER_CX - 3.0f)
+                        x1 = JQ_ZIPPER_CX - 3.0f;
+                    if (side > 0 && x1 < JQ_ZIPPER_CX + 3.0f)
+                        x1 = JQ_ZIPPER_CX + 3.0f;
+                } else if (yy > cy + 13.0f) { /* fechado: intercalado */
+                    x0 = JQ_ZIPPER_CX + side * 13.0f;
+                    x1 = JQ_ZIPPER_CX - side * 3.0f;
+                } else {
+                    continue; /* embaixo do cursor */
+                }
+                float a = fg_seg(lx, ly, x0, yy, x1, yy, 1.05f);
+                if (a > 0) px = fg_ink(px, 255, a);
+            }
+        }
+    }
+    /* cursor quadradinho + puxador pequeno, so contorno fino */
+    {
+        int icy = (int)(cy + 0.5f);
+        float a = 0;
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX - 13, icy - 14,
+                            JQ_ZIPPER_CX + 13, icy - 14, 0.95f));
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX - 13, icy + 14,
+                            JQ_ZIPPER_CX + 13, icy + 14, 0.95f));
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX - 13, icy - 14,
+                            JQ_ZIPPER_CX - 13, icy + 14, 0.95f));
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX + 13, icy - 14,
+                            JQ_ZIPPER_CX + 13, icy + 14, 0.95f));
+        /* janelinha do cursor */
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX - 6.0f, icy - 7,
+                            JQ_ZIPPER_CX + 6.0f, icy - 7, 0.8f));
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX - 6.0f, icy + 7,
+                            JQ_ZIPPER_CX + 6.0f, icy + 7, 0.8f));
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX - 6.0f, icy - 7,
+                            JQ_ZIPPER_CX - 6.0f, icy + 7, 0.8f));
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX + 6.0f, icy - 7,
+                            JQ_ZIPPER_CX + 6.0f, icy + 7, 0.8f));
+        /* ponte + argola + lingueta do puxador */
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX, icy + 14,
+                            JQ_ZIPPER_CX, icy + 18, 0.95f));
+        a = fmaxf(a, fg_ring(lx, ly, JQ_ZIPPER_CX, icy + 22, 4.5f, 0.9f));
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX - 8, icy + 27,
+                            JQ_ZIPPER_CX + 8, icy + 27, 0.95f));
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX - 8, icy + 46,
+                            JQ_ZIPPER_CX + 8, icy + 46, 0.95f));
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX - 8, icy + 27,
+                            JQ_ZIPPER_CX - 8, icy + 46, 0.95f));
+        a = fmaxf(a, fg_seg(lx, ly, JQ_ZIPPER_CX + 8, icy + 27,
+                            JQ_ZIPPER_CX + 8, icy + 46, 0.95f));
+        if (a > 0) px = fg_ink(px, 255, a);
+        /* tec recente: risquinhos dos lados do cursor */
+        uint32_t now = fg_now_ms();
+        if (z->tec_total > 0 && now - z->last_tec_ms < 350) {
+            float fade = 1.0f - (now - z->last_tec_ms) / 350.0f;
+            for (int k = -1; k <= 1; k++) {
+                float yy = cy + k * 9.0f;
+                float ta = fg_seg(lx, ly, JQ_ZIPPER_CX - 20, yy,
+                                  JQ_ZIPPER_CX - 15, yy - 3, 0.85f);
+                ta = fmaxf(ta, fg_seg(lx, ly, JQ_ZIPPER_CX + 20, yy,
+                                      JQ_ZIPPER_CX + 15, yy - 3, 0.85f));
+                if (ta > 0) px = fg_ink(px, 255, ta * fade);
+            }
+        }
+    }
+    return px;
+}
+
+/* ================= Traco branco (27/12/2026): carinha, Newton,
+ * bolhas livres, figurinha sobre o disco =================
+ * Desenho em traco branco: branco puro
+ * preenchido/traco fino sobre preto puro, tela toda sem moldura. */
+
+/* carinha: dois olhos ovais grandes brancos + boquinha curva,
+ * centralizados ocupando boa parte da tela; olhos seguem o dedo;
+ * pisca de tempos em tempos; expressoes do catalogo. */
+static uint16_t fg_face_pixel(int lx, int ly) {
+    uint16_t px = 0;
+    const jq_face_fidget_t *fc = &s_fg.face;
+    float gx = fc->gaze_x * 7.0f, gy = fc->gaze_y * 5.0f;
+    /* piscada: fecha rapidinho a cada ~3,4 s */
+    float blink = 1.0f;
+    float bt = fmodf(s_t, 3.4f);
+    if (bt < 0.16f) blink = 0.12f + 0.88f * fabsf(bt - 0.08f) / 0.08f;
+    float eye_cx[2] = { 80.0f + gx, 152.0f + gx };
+    float eye_cy = 98.0f + gy;
+    for (int e = 0; e < 2; e++) {
+        float cx = eye_cx[e];
+        if (fc->expr == JQ_FACE_STAR) {
+            /* olho de estrela: 5 pontas preenchidas */
+            float dx = (float)lx - cx, dy = (float)ly - eye_cy;
+            float d = sqrtf(dx * dx + dy * dy);
+            float ang = atan2f(dy, dx);
+            float rr = 13.0f + 11.0f * fabsf(sinf(ang * 2.5f));
+            if (d < rr) px = gray565(255);
+        } else if (fc->expr == JQ_FACE_HEART) {
+            /* olho de coracao: dois lobos + ponta embaixo */
+            int in = fg_dist(lx, ly, cx - 7, eye_cy - 5) < 8.5f
+                  || fg_dist(lx, ly, cx + 7, eye_cy - 5) < 8.5f;
+            float dx = fabsf((float)lx - cx);
+            float dy = (float)ly - (eye_cy - 2.0f);
+            if (dy > 0 && dy < 20.0f && dx < 15.0f * (1.0f - dy / 20.0f))
+                in = 1;
+            if (in) px = gray565(255);
+        } else {
+            /* olho oval grande preenchido (frame do reel) */
+            float ry = 27.0f * blink;
+            if (fc->expr == JQ_FACE_SURPRISED) ry = 30.0f * blink;
+            if (fg_ellipse_n(lx, ly, cx, eye_cy, 17.0f, ry) < 1.0f)
+                px = gray565(255);
+            if (fc->expr == JQ_FACE_ANGRY) {
+                /* sobrancelha inclinada pra dentro, traco grosso */
+                float dir = e == 0 ? 1.0f : -1.0f;
+                float a = fg_seg(lx, ly, cx - dir * 18, eye_cy - 40,
+                                 cx + dir * 14, eye_cy - 28, 3.2f);
+                if (a > 0) px = fg_ink(px, 255, a);
+            }
+        }
+    }
+    /* boca: curva pequena centralizada (frame do reel) */
+    float mx = 116.0f + gx * 0.6f, my = 152.0f + gy * 0.6f;
+    if (fc->expr == JQ_FACE_SURPRISED) {
+        float a = fg_ring(lx, ly, mx, my + 4, 11, 2.6f); /* boca "o" */
+        if (a > 0) px = fg_ink(px, 255, a);
+    } else if (fc->expr == JQ_FACE_ANGRY) {
+        float a = fg_quad(lx, ly, mx - 20, my + 12, mx, my - 2,
+                          mx + 20, my + 12, 2.6f); /* boca virada */
+        if (a > 0) px = fg_ink(px, 255, a);
+    } else {
+        float a = fg_quad(lx, ly, mx - 21, my - 4, mx, my + 13,
+                          mx + 21, my - 4, 2.8f); /* boquinha curva */
+        if (a > 0) px = fg_ink(px, 255, a);
+    }
+    return px;
+}
+
+/* pendulo de Newton: linhas finas do topo, bolinhas brancas
+ * preenchidas encostadas; as das pontas balancam e batem. */
+static uint16_t fg_newton_pixel(int lx, int ly) {
+    uint16_t px = 0;
+    uint32_t now = fg_now_ms();
+    for (int i = 0; i < JQ_NEWTON_BALLS; i++) {
+        float bx, by;
+        jq_newton_ball_pos(&s_fg, i, &bx, &by);
+        float pivx = JQ_NEWTON_X0 + (float)i * JQ_NEWTON_DX;
+        float a = fg_seg(lx, ly, pivx, 0, bx, by, 0.85f);
+        if (a > 0) px = fg_ink(px, 255, a);
+        float d = fg_dist(lx, ly, bx, by);
+        if (d < JQ_NEWTON_R) px = gray565(255); /* bolinha cheia */
+        /* tec recente: risquinhos no ponto de contato entre bolinhas */
+        if (i + 1 < JQ_NEWTON_BALLS && s_fg.newton.tec_total > 0
+            && now - s_fg.newton.last_tec_ms < 300) {
+            float fade = 1.0f - (now - s_fg.newton.last_tec_ms) / 300.0f;
+            float cxp = bx + JQ_NEWTON_R, cyp = by;
+            for (int k = -1; k <= 1; k++) {
+                float sa = -1.5708f + k * 0.55f;
+                float ta = fg_seg(lx, ly,
+                                  cxp + cosf(sa) * 5, cyp + sinf(sa) * 5,
+                                  cxp + cosf(sa) * 11, cyp + sinf(sa) * 11,
+                                  0.9f);
+                if (ta > 0) px = fg_ink(px, 255, ta * fade);
+            }
+        }
+    }
+    return px;
+}
+
+/* bolhas livres: circulos de contorno fino subindo e balancando;
+ * toque estoura com anel + particulas (mesmo efeito aprovado). */
+static uint16_t fg_freebubbles_pixel(int lx, int ly) {
+    uint16_t px = 0;
+    uint32_t now = fg_now_ms();
+    for (int i = 0; i < JQ_FREEBUBBLE_MAX; i++) {
+        const jq_freebubble_t *b = &s_fg.freebubbles.bubbles[i];
+        if (lx < b->x - 44 || lx > b->x + 44
+            || ly < b->y - 44 || ly > b->y + 44) continue;
+        if (b->state == 0) {
+            float a = fg_ring(lx, ly, b->x, b->y, b->r, 0.9f);
+            if (a > 0) px = fg_ink(px, 255, a);
+            if (fg_dist(lx, ly, b->x - b->r * 0.35f,
+                        b->y - b->r * 0.4f) < 1.5f)
+                px = gray565(255); /* pontinho de brilho */
+        } else {
+            float t = (now - b->since_ms) / (float)JQ_FREEBUBBLE_POP_MS;
+            if (t > 1.0f) t = 1.0f;
+            float rr = b->r * (0.85f + 0.9f * t);
+            float a = fg_ring(lx, ly, b->x, b->y, rr, 0.85f);
+            if (a > 0) px = fg_ink(px, 255, a * (1.0f - t) * 0.9f);
+            for (int k = 0; k < 8; k++) {
+                float ang = k * 0.7854f + 0.3f + i * 0.17f;
+                float pr = b->r * 0.7f + 17.0f * t;
+                float pxp = b->x + cosf(ang) * pr;
+                float pyp = b->y + sinf(ang) * pr + 10.0f * t * t;
+                float ta = fg_seg(lx, ly, pxp, pyp,
+                                  pxp + cosf(ang) * 5.0f,
+                                  pyp + sinf(ang) * 5.0f, 1.05f);
+                if (ta > 0) px = fg_ink(px, 255, ta * (1.0f - t * 0.5f));
+            }
+        }
+    }
+    return px;
+}
+
+/* dinossaurinho branco preenchido (silhueta do frame): cabeca
+ * grande, cauda afinando, perninhas curtas, bracinho minusculo.
+ * Mapa 16x12, escala 2 = ~32x24 logicos (~1/7 da tela). */
+static const char *const FG_DINO_MAP[12] = {
+    "..........XXXX..",
+    ".........XXXXXX.",
+    ".........XXXX.X.",
+    ".........XXXXXX.",
+    "..X.....XXXX....",
+    ".XXX...XXXXX....",
+    "..XXXXXXXXXX....",
+    "...XXXXXXXX.X...",
+    "....XXXXXX......",
+    "....XX..XX......",
+    "....XX..XX......",
+    "...XXX..XXX.....",
+};
+static int fg_dino_hit(int lx, int ly, float ox, float oy, int leg) {
+    int mx = (int)((lx - ox) / 2.0f), my = (int)((ly - oy) / 2.0f);
+    if (mx < 0 || mx >= 16 || my < 0 || my >= 12) return 0;
+    if (my >= 9) { /* perninhas alternam no passo */
+        int left = mx >= 4 && mx <= 5, right = mx >= 8 && mx <= 9;
+        if (leg == 0 && right && my == 11) return 0;
+        if (leg == 1 && left && my == 11) return 0;
+    }
+    return FG_DINO_MAP[my][mx] == 'X';
+}
+
+/* figurinha sobre o disco (frame DhWTjRmhsWq conferido): estrelas
+ * esparsas, disco azul-acinzentado escuro preenchido na metade
+ * inferior, contorno branco fino, ticks por dentro da borda
+ * girando junto, saliencia branca no topo girando com o disco,
+ * dino branco andando sobre a circunferencia. */
+static uint16_t fg_dino_pixel(int lx, int ly) {
+    uint16_t px = 0;
+    const jq_dino_fidget_t *dn = &s_fg.dino;
+    /* pontinhos de estrela deterministicos no preto */
+    {
+        /* estrela esparsa: 1 pontinho por celula 7x7 sorteada */
+        int cell_x = lx / 7, cell_y = ly / 7;
+        uint32_t h = (uint32_t)(cell_x * 374761393 + cell_y * 668265263);
+        h = (h ^ (h >> 13)) * 1274126177u;
+        if ((h >> 24) > 205 && lx % 7 == (int)(h % 7)
+            && ly % 7 == (int)((h >> 8) % 7)) px = gray565(210);
+    }
+    float d = fg_dist(lx, ly, JQ_DINO_CX, JQ_DINO_CY);
+    if (d < JQ_DINO_R) px = rgb565(42, 44, 62); /* disco escuro cheio */
+    float a = fg_ring(lx, ly, JQ_DINO_CX, JQ_DINO_CY, JQ_DINO_R, 0.9f);
+    if (a > 0) px = fg_ink(px, 255, a); /* contorno branco fino */
+    /* ticks regulares por dentro da borda, girando com o disco */
+    for (int i = 0; i < JQ_DINO_TICKS; i++) {
+        float ta = dn->angle + i * 6.2831853f / (float)JQ_DINO_TICKS;
+        float tx = JQ_DINO_CX + cosf(ta) * (JQ_DINO_R - 6.0f);
+        float ty = JQ_DINO_CY + sinf(ta) * (JQ_DINO_R - 6.0f);
+        if (fg_dist(lx, ly, tx, ty) < 1.6f) px = gray565(255);
+    }
+    /* saliencia branca arredondada sobre a borda (gira junto) */
+    {
+        float ba = dn->angle - 1.5708f;
+        float bx = JQ_DINO_CX + cosf(ba) * JQ_DINO_R;
+        float by = JQ_DINO_CY + sinf(ba) * JQ_DINO_R;
+        if (fg_dist(lx, ly, bx, by) < 4.2f) px = gray565(255);
+    }
+    /* dino andando sobre o topo do disco: passinhos + balancinho */
+    {
+        int leg = ((int)(dn->walk_phase * 2.2f) & 1);
+        float bob = fabsf(sinf(dn->walk_phase * 2.2f)) * 1.6f;
+        float ox = JQ_DINO_CX - 16.0f;
+        float oy = JQ_DINO_CY - JQ_DINO_R - 24.0f - bob;
+        if (fg_dino_hit(lx, ly, ox, oy, leg)) px = gray565(255);
+    }
+    return px;
+}
+
+static uint16_t pixel_at(int lx, int ly) {
+    if (lx < 0 || lx >= JQ_ART_W || ly < 0 || ly >= JQ_ART_W) return 0;
+    if (s_page == PAGE_AOD) return aod_pixel(lx, ly);
+    if (s_page == PAGE_FIDGETS) return fg_face_pixel(lx, ly);
+    if (s_page == PAGE_MENU) return fg_menu_pixel(lx, ly);
+    if (s_page == PAGE_NEWTON) return fg_newton_pixel(lx, ly);
+    if (s_page == PAGE_BOLHAS) return fg_freebubbles_pixel(lx, ly);
+    if (s_page == PAGE_DINO) return fg_dino_pixel(lx, ly);
+    if (s_page == PAGE_BOLHA) return fg_bubble_pixel(lx, ly);
+    if (s_page == PAGE_APERTAR) return fg_squeeze_pixel(lx, ly);
+    if (s_page == PAGE_SPINNER) return fg_spinner_pixel(lx, ly);
+    if (s_page == PAGE_VIOLAO) return fg_guitar_pixel(lx, ly);
+    if (s_page == PAGE_CATRACA) return fg_ratchet_pixel(lx, ly);
+    if (s_page == PAGE_BOLINHA) return fg_ball_pixel(lx, ly);
+    if (s_page == PAGE_LABIRINTO) return fg_maze_pixel(lx, ly);
+    if (s_page == PAGE_ZIPER) return fg_zipper_pixel(lx, ly);
+    uint16_t out;
+    int hit;
+    if (s_page != PAGE_CLIMA && s_page != PAGE_AGENDA && (hit = clock_overlay(lx, ly, &out))) return out;
+    if (s_page == PAGE_HOME && (hit = shortcut_overlay(lx, ly, &out))) {
+        if (hit == 1) return out;
+        return blend565(bg_pal()[bg_pix()[ly * JQ_ART_W + lx]], out, 55);
+    }
+    if (s_page != PAGE_HOME && (hit = back_overlay(lx, ly, &out))) return out;
+    if (clima_overlay(lx, ly, &out)) return out;
+    if (s_page == PAGE_RESPONDENDO && caption_overlay(lx, ly, s_caption, &out)) return out;
+    if (s_page == PAGE_ESCUTA && caption_overlay(lx, ly, "OUVINDO", &out)) return out;
+    /* cena + sprite */
+    uint16_t px = bg_pal()[bg_pix()[ly * JQ_ART_W + lx]];
+    int dx = PLACE[s_page].x, dy = PLACE[s_page].y + s_bob;
+    int span = JQ_DOG_W * PLACE[s_page].scale_pct / 100;
+    if (lx >= dx && lx < dx + span && ly >= dy && ly < dy + span) {
+        int sx = (lx - dx) * JQ_DOG_W / span;
+        int sy = (ly - dy) * JQ_DOG_W / span;
+        uint8_t idx = DOG_PIX[s_dog][sy * JQ_DOG_W + sx];
+        if (idx) px = DOG_PAL[s_dog][idx];
+    }
+    if ((hit = weather_overlay(lx, ly, &out))) px = blend565(px, out, 65);
+    /* fade de volta do AOD */
+    float fp = (s_t - s_home_fade_start) / 0.45f;
+    if (fp >= 0.0f && fp < 1.0f) px = dim565(px, 25 + (int)(75 * fp));
+    return px;
+}
+
+uint16_t muse_pixel_cell_rgb565(int x, int y) {
+    ensure_init();
+    return pixel_at((x * 2 + 1) * JQ_ART_W / 128, (y * 2 + 1) * JQ_ART_W / 128);
+}
+
+void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int y1) {
+    ensure_init();
+    int size = s_size > 0 ? s_size : 466;
+    for (int y = y0; y <= y1; y++, dst += stride_px) {
+        int ly = y * JQ_ART_W / size;
+        for (int x = x0; x <= x1; x++)
+            dst[x - x0] = pixel_at(x * JQ_ART_W / size, ly);
+    }
+}

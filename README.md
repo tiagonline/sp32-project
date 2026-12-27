@@ -1,1 +1,121 @@
-# sp32-project
+# sp32-project — Juquinha na Pokébola (firmware ESP32-S3)
+
+Firmware customizado do Juquinha (assistente IA + bichinho virtual +
+fidgets de traço branco no preto) sobre o **SDK oficial Muse Gadgets
+da Meta** (`meta/muse-gadget-sdk`, Apache-2.0), para a placa
+Waveshare ESP32-S3-Touch-AMOLED-1.75 (tela redonda AMOLED 466×466).
+Desenvolvimento e validação no simulador desktop do SDK; o firmware
+próprio ainda não é um arquivo gravável — a gravação na placa usa o
+gravador oficial do SDK.
+
+## Hardware
+
+- **Waveshare ESP32-S3-Touch-AMOLED-1.75 Standard** (sem caixa, sem C):
+  ESP32-S3, 16 MB flash, 8 MB PSRAM octal, AMOLED redonda 466×466 touch,
+  microfones duplos, alto-falante, **slot microSD/TF**, conector de bateria
+  MX1.25 3,7 V. (A 1.75C de alumínio é outra placa: 32 MB flash, sem SD.)
+- Bateria LiPo 3,7 V 500 mAh (conferir conector MX1.25 e polaridade antes
+  de plugar) e microSD 32 GB U1 (FAT32; evitar 64/128 GB exFAT).
+- Cases impressas em 3D: Pokébola de mesa (base, tomada) e case
+  pequena com bateria pra andar. Placa única, encaixe fácil.
+
+## Base: o que o SDK oficial já dá (verificado no código, 24/12/2026)
+
+Snapshot do SDK em `sdk/` (tarball da branch main, 24/12/2026; git clone
+falhou por rede, baixar de novo quando for compilar pra pegar o atual).
+
+- **Perfil da nossa placa: `s3n`** em `sdk/esp32/tools/muse/board.sh`
+  (`profile=waveshare-s3-175`, target esp32s3). O perfil `s3` é a 1.75C —
+  não confundir. Config: `sdk/esp32/devices/sdkconfig.muse-waveshare-s3-175`
+  (16 MB flash, PSRAM octal 80 MHz, power management/light sleep).
+  Board driver compartilhado com a 1.75C:
+  `sdk/esp32/components/muse/boards/board_waveshare_s3_175c.c`
+  (diferenças via `CONFIG_MUSE_BOARD_WAVESHARE_S3_175`).
+- **UI LVGL completa**: avatar animado, push-to-talk (segurar ≥250 ms,
+  pré-roll de mic de 400 ms), legendas da resposta, settings, pareamento.
+- **Áudio**: mic + alto-falante cabeados; nota de voz → Muse transcreve e
+  responde **em texto** por padrão. Resposta falada é opt-in:
+  `start_tts` em `sdk/esp32/components/muse/muse_chat_session.cpp`
+  (decoder MP3, speaker e volume já prontos) ou chamada de voz ao vivo
+  experimental `CONFIG_MUSE_REALTIME_VOICE` (full UI + PSRAM).
+- **Wake word "Hey Muse"**: opt-in, só compilando com
+  `MUSE_WAKEWORD=1 tools/muse/board.sh build s3n`; **não vem no web
+  flasher**. Modelo roda local (ExecuTorch + ESP-NN + TFLite Micro
+  microfrontend, componente `muse_wakeword`). Rodou comprovado em SenseCAP
+  Watcher e ESP32-S3-BOX-3 — **na 1.75 ainda não comprovado**, testar.
+  Com `MUSE_CALLS=1` junto, o wake abre chamada de voz ao vivo.
+  Escuta ativa gasta bateria (mic ligado com tela dormindo) — modo mesa.
+- **Wi-Fi + pareamento Muse**: token SDK (`mgst_...`) de
+  gadgets.muse.ai/settings/sdk-tokens; pareia no app Muse
+  (Settings > Devices > Developer mode > Add Device).
+- **Simulador desktop** em `sdk/esp32/simulator/` — roda a UI e o avatar
+  sem placa, com screenshots scriptados. É onde a gente desenvolve a cara
+  do Juquinha antes da placa chegar.
+- `sound.play`: Muse toca MP3 (até 512 KB / 30 s) no alto-falante.
+- Comandos customizados: anunciar em `link.register`, tratar em
+  `sdk/esp32/main/app.c` (guia em `sdk/esp32/AGENTS.md`).
+
+## O que a gente constrói por cima
+
+1. **UI pixel art 8 telas aprovadas** (24/12/2026): Home/Pet (pomar),
+   Escuta (escritório), Navegação (noite, atalhos vaga-lume), Agenda,
+   Luzes/Casa, Clima, Respondendo/Falando, AOD. Swipe entre cenários,
+   toque longo pra falar, carinho deslizando. Cenário pré-desenhado no SD
+   + sprite animado por código (20–30 fps), cenário muda com a hora.
+2. **Juquinha vivo por código**: expressões/emoções computadas (feliz,
+   sarcástico, puto, chorando, dormindo, ouvindo de orelha em pé),
+   piscar/respirar/abanar rabo. Sem imagem estática como rosto.
+3. **Personalidade**: humor por fome/sono/carinho/bronca, IA respondendo
+   no mesmo tom, memória de convívio. Quase humano na mesa.
+4. **Lip-sync PT**: boca por envelope de volume do áudio + 3–4 visemas
+   (fechada, entreaberta, aberta, redonda ô/u).
+5. **AOD preto AMOLED**: só a face + relógio âmbar, brilho baixo,
+   deslocamento anti burn-in, expressões por hora.
+6. **Wake word "Juquinha"**: o SDK traz "Hey Muse"; trocar a palavra
+   exige modelo novo no `muse_wakeword` — investigar custo/viabilidade;
+   plano B é usar "Hey Muse" no começo.
+7. **SD**: assets (cenários, sprites), MP3 no alto-falante/fio (fone
+   Bluetooth não rola: ESP32-S3 é só BLE, sem A2DP), TamaPoke/Pokédex
+   como firmware alternativo (um firmware por vez, troca regravando).
+8. **Casa/PC**: luzes Smart Life (travado em Tuya IoT + QR) e ponte
+   segura pro PC — projetos à parte, depois.
+
+## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
+
+- **Jeito fácil (firmware oficial, sem compilar)**: web flasher
+  https://meta.github.io/muse-gadget-sdk/ no Chrome/Edge desktop,
+  placa no USB-C (cabo de dados!), escolher
+  **Waveshare ESP32-S3-Touch-AMOLED-1.75**, instalar, colar o token
+  quando pedir. Sem wake word nessa imagem.
+- **Nosso firmware (compilado)**: ESP-IDF **v6.0.3** (só essa versão),
+  token fora do repo em `~/.config/muse-gadgets/sdkconfig.sdk_token`,
+  `tools/muse/board.sh build s3n` e
+  `tools/muse/board.sh flash s3n PORT` (USB nativo: `/dev/ttyACM*` no
+  Linux, COM no Windows). Build/flash documentados pra macOS/Linux;
+  Windows via instalador Espressif + shell do ESP-IDF (não documentado
+  pela Meta) ou Docker `espressif/idf:v6.0.3`.
+- **Pareamento**: app Muse > Settings > Devices > Developer mode
+  (Allow community devices) > Add Device > `MuseGadget-XXXXXX`,
+  confirmar no aparelho. Verde = conectado.
+
+## Estrutura
+
+```
+sp32-project/
+  README.md          este arquivo
+  docs/              instalação passo a passo, arquitetura, roadmap
+  sdk/               snapshot do SDK oficial (referência; não editar à mão
+                     sem registrar — customizações vão em custom/ e são
+                     aplicadas como patch/overlay documentado)
+  custom/            nosso código (UI, sprite, emoções, lip-sync, AOD)
+  assets/            cenários e sprites pixel art (fonte + exportado pro SD)
+```
+
+## Riscos honestos
+
+- SDK é projeto experimental "as-is" da Meta: pode mudar ou parar;
+  token é pessoal/não comercial, até 50 aparelhos.
+- Flash errado pode exigir recuperação pelo cabo (BOOT + RESET);
+  reversível pro firmware de fábrica.
+- Wake word na 1.75 e palavra "Juquinha" não comprovados.
+- Bateria de 500 mAh: mesa na tomada é o uso principal; bolso é bônus.

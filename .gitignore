@@ -1,0 +1,17 @@
+build-sim/
+sdk/
+
+# config local (coordenadas reais etc.) — nao sobe pro repo
+custom/include/weather_local.h
+
+# catalogo local de referencia — fora do repo
+custom/CATALOGO-*.md
+
+# screenshots/mockups de iteracao
+custom/sim-*.png
+custom/*-mockup-vs-novo.png
+custom/som-demo/
+mockups-fidgets/*.png
+
+__pycache__/
+*.pyc
