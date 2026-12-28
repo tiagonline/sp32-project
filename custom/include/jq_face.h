@@ -2,6 +2,7 @@
  * Coordenadas na grade de arte 47x47 do corpo (1 celula = 3 px do sprite). */
 #pragma once
 #include <stdint.h>
+#include "jq_status.h" /* jq_activity_t: cara por estado do agente */
 
 typedef struct {
     float open;   /* olho aberto 0..1 */
@@ -11,6 +12,8 @@ typedef struct {
     float curve;  /* -1 bico triste .. +1 sorriso */
     float tear;   /* lagrima 0..1 */
     float blush;  /* 0..1 */
+    float gaze_x; /* olhar -1 esquerda .. +1 direita (brilho do olho) */
+    float gaze_y; /* olhar -1 pra cima .. +1 pra baixo */
 } jq_face_t;
 
 typedef enum { JQF_NEUTRO, JQF_FELIZ, JQF_OUVINDO, JQF_BRAVO, JQF_SARCASTICO,
@@ -18,17 +21,34 @@ typedef enum { JQF_NEUTRO, JQF_FELIZ, JQF_OUVINDO, JQF_BRAVO, JQF_SARCASTICO,
 
 static inline jq_face_t jq_face_target(jq_mood_face_t m) {
     static const jq_face_t T[JQF_COUNT] = {
-        /* open happy brow mouth curve tear blush */
-        { 1.00f, 0, 0,  0.0f,  0.6f, 0, 0.7f },  /* neutro */
-        { 1.00f, 1, 0,  0.6f,  1.0f, 0, 1.0f },  /* feliz */
-        { 1.00f, 0, 0,  0.3f,  0.8f, 0, 1.0f },  /* ouvindo */
-        { 0.75f, 0, -1, 0.0f, -0.8f, 0, 0.2f },  /* bravo */
-        { 0.50f, 0, 0,  0.0f,  0.2f, 0, 0.3f },  /* sarcastico */
-        { 0.90f, 0, 1,  0.0f, -1.0f, 1, 0.5f },  /* triste */
-        { 0.00f, 0, 0,  0.2f,  0.0f, 0, 0.6f },  /* sono */
-        { 0.70f, 0, 1,  0.4f, -0.3f, 0, 0.3f },  /* fome */
+        /* open happy brow mouth curve tear blush gaze_x gaze_y */
+        { 1.00f, 0, 0,  0.0f,  0.6f, 0, 0.7f, 0, 0 },  /* neutro */
+        { 1.00f, 1, 0,  0.6f,  1.0f, 0, 1.0f, 0, 0 },  /* feliz */
+        { 1.00f, 0, 0,  0.3f,  0.8f, 0, 1.0f, 0, 0 },  /* ouvindo */
+        { 0.75f, 0, -1, 0.0f, -0.8f, 0, 0.2f, 0, 0 },  /* bravo */
+        { 0.50f, 0, 0,  0.0f,  0.2f, 0, 0.3f, 0, 0 },  /* sarcastico */
+        { 0.90f, 0, 1,  0.0f, -1.0f, 1, 0.5f, 0, 0 },  /* triste */
+        { 0.00f, 0, 0,  0.2f,  0.0f, 0, 0.6f, 0, 0 },  /* sono */
+        { 0.70f, 0, 1,  0.4f, -0.3f, 0, 0.3f, 0, 0 },  /* fome */
     };
     return T[m < JQF_COUNT ? m : JQF_NEUTRO];
+}
+
+/* Cara por estado do agente (28/12/2026, pedido do Ti). So os quatro
+ * estados que o SDK expoe — nada de "buscando/lendo" inventado.
+ * Ouvindo: olho arregalado atento, boca fechada (orelha em pe vem do
+ * corpo). Pensando: olho semicerrado olhando pra cima/lado, boquinha
+ * de concentracao. Falando: olho vivo, boca vem do lip-sync. Erro:
+ * sobrancelha pra dentro e boca virada, puto/confuso sem ficar feio. */
+static inline jq_face_t jq_face_for_activity(jq_activity_t a) {
+    /* open happy brow mouth curve tear blush gaze_x gaze_y */
+    switch (a) {
+    case JQ_ACT_OUVINDO:  { jq_face_t f = { 1.00f,0,0,     0.0f, 0.3f,0,0.8f, 0.0f, 0.0f }; return f; }
+    case JQ_ACT_PENSANDO: { jq_face_t f = { 0.62f,0,-0.45f,0.32f,0.0f,0,0.3f, 1.0f,-1.0f }; return f; }
+    case JQ_ACT_FALANDO:  { jq_face_t f = { 1.00f,0,0,     0.6f, 0.9f,0,0.9f, 0.0f, 0.0f }; return f; }
+    case JQ_ACT_ERRO:     { jq_face_t f = { 0.72f,0,-1.0f, 0.0f,-1.0f,0,0.0f,-0.6f, 0.4f }; return f; }
+    default:              return jq_face_target(JQF_NEUTRO);
+    }
 }
 
 static inline float jq_face_lerp(float a, float b, float k) { return a + (b - a) * k; }
@@ -44,6 +64,8 @@ static inline void jq_face_step(jq_face_t *f, const jq_face_t *to, uint32_t dt_m
     f->curve = jq_face_lerp(f->curve, to->curve, k);
     f->tear = jq_face_lerp(f->tear, to->tear, k);
     f->blush = jq_face_lerp(f->blush, to->blush, k);
+    f->gaze_x = jq_face_lerp(f->gaze_x, to->gaze_x, k);
+    f->gaze_y = jq_face_lerp(f->gaze_y, to->gaze_y, k);
 }
 
 static inline int jq_face_round(float v) { return (int)(v < 0 ? v - 0.5f : v + 0.5f); }
@@ -72,9 +94,11 @@ static inline long jq_face_cell(const jq_face_t *f, float blink, float t, int x,
                 int top = 21 - h; /* a palpebra desce, a base fica */
                 if (y >= top && y < 21) {
                     if (ax == 2 && (y == top || y == 20)) return -1; /* cantos */
-                    if (h >= 4 && y <= top + 1 && dx <= -1 && !(y == top && dx == -2)) return WHITE;
-                    if (y == top + 1 && dx == -2) return WHITE;
-                    if (h >= 5 && y == 19 && dx == 1) return WHITE;
+                    int gx = jq_face_round(f->gaze_x), gy = jq_face_round(f->gaze_y);
+                    if (h >= 4 && y <= top + 1 + gy && y >= top + gy
+                        && dx <= -1 + gx && dx >= -2 + gx
+                        && !(y == top + gy && dx == -2 + gx)) return WHITE;
+                    if (h >= 5 && y == 19 + gy && dx == 1 + gx) return WHITE;
                     return EYE;
                 }
             }

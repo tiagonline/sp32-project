@@ -1,0 +1,205 @@
+/* Etiqueta de atividade, popup de dado e sono de bateria (28/12/2026,
+ * ideias aprovadas dos mockups inspirados no Pana Jarvis).
+ * Logica pura, sem desenho: o renderer so pinta o que sai daqui.
+ * Honesto: o SDK expoe escutando/pensando/falando/erro, sem nome de
+ * ferramenta — a etiqueta mostra o estado generico e o cronometro. */
+#pragma once
+#include <string.h>
+#include "jq_caption.h" /* jq_caption_fold */
+
+/* ---------- etiqueta de atividade ---------- */
+typedef enum {
+    JQ_ACT_NONE = 0, JQ_ACT_OUVINDO, JQ_ACT_PENSANDO,
+    JQ_ACT_FALANDO, JQ_ACT_ERRO
+} jq_activity_t;
+
+static inline const char *jq_activity_label(jq_activity_t a) {
+    switch (a) {
+    case JQ_ACT_OUVINDO:  return "OUVINDO";
+    case JQ_ACT_PENSANDO: return "PENSANDO";
+    case JQ_ACT_FALANDO:  return "FALANDO";
+    case JQ_ACT_ERRO:     return "ERRO";
+    default:              return "";
+    }
+}
+
+/* Cor do cartel (0xRRGGBB): roxo pensando, como no mockup aprovado. */
+static inline unsigned jq_activity_color(jq_activity_t a) {
+    switch (a) {
+    case JQ_ACT_OUVINDO:  return 0x5CB8FFu;
+    case JQ_ACT_PENSANDO: return 0xB45CFFu;
+    case JQ_ACT_FALANDO:  return 0x6FF0BFu;
+    case JQ_ACT_ERRO:     return 0xFF5C5Cu;
+    default:              return 0xF0A848u;
+    }
+}
+
+/* "PENSANDO - 14S"; passou de um minuto vira "PENSANDO - 1M15S".
+ * Retorna 0 (texto vazio) sem atividade. */
+static inline int jq_activity_format(jq_activity_t a, float secs,
+                                     char *out, size_t cap) {
+    if (a == JQ_ACT_NONE || cap < 16) { if (cap) out[0] = 0; return 0; }
+    int s = secs < 0 ? 0 : (int)secs;
+    const char *lab = jq_activity_label(a);
+    size_t k = 0;
+    for (const char *p = lab; *p && k + 1 < cap; p++) out[k++] = *p;
+    const char *sep = " - ";
+    for (const char *p = sep; *p && k + 1 < cap; p++) out[k++] = *p;
+    char num[12] = {0}; int n = 0;
+    if (s >= 60) {
+        int m = s / 60, r = s % 60;
+        if (m >= 10) num[n++] = (char)('0' + m / 10 % 10);
+        num[n++] = (char)('0' + m % 10);
+        num[n++] = 'M';
+        num[n++] = (char)('0' + r / 10);
+        num[n++] = (char)('0' + r % 10);
+        num[n++] = 'S';
+    } else {
+        if (s >= 10) num[n++] = (char)('0' + s / 10);
+        num[n++] = (char)('0' + s % 10);
+        num[n++] = 'S'; /* fonte 3x5 so tem maiuscula */
+    }
+    num[n] = 0;
+    for (int i = 0; num[i] && k + 1 < cap; i++) out[k++] = num[i];
+    out[k] = 0;
+    return 1;
+}
+
+/* ---------- popup de dado grande ---------- */
+typedef struct {
+    char label[24]; /* rotulo curto: "MONITOR S5", "HORARIO", "PRECO" */
+    char value[20]; /* o dado gigante: "R$ 1.250", "14:32", "3 E-MAILS" */
+    char sub[28];   /* linha de apoio, pode ser vazia */
+} jq_popup_t;
+
+static inline int jq_is_digit(char c) { return c >= '0' && c <= '9'; }
+
+static inline void jq_popup_copy(char *dst, size_t cap, const char *src, int len) {
+    size_t k = 0;
+    while (k + 1 < cap && k < (size_t)len && src[k]) { dst[k] = src[k]; k++; }
+    dst[k] = 0;
+}
+
+/* Extrai UM dado destacado da resposta, com regra conservadora:
+ * preco em R$, horario HH:MM valido, percentual, ou numero colado numa
+ * unidade conhecida (e-mails, mensagens, graus, km, min, horas, dias).
+ * Numero solto ambiguo ("3 cachorros", "capitulo 12", ano) nao vira popup.
+ * Retorna 1 e preenche *out; 0 = sem dado, sem popup. */
+static inline int jq_popup_extract(const char *utf8, jq_popup_t *out) {
+    static char t[512];
+    if (!utf8 || !out) return 0;
+    jq_caption_fold(t, sizeof t, utf8);
+    out->label[0] = out->value[0] = out->sub[0] = 0;
+
+    /* preco: R$ 1.250 / R$1.250,90 */
+    const char *rs = strstr(t, "R$");
+    if (rs) {
+        const char *p = rs + 2;
+        while (*p == ' ') p++;
+        if (jq_is_digit(*p)) {
+            const char *e = p;
+            while (jq_is_digit(*e) || *e == '.' || *e == ',') e++;
+            while (e > p && (e[-1] == '.' || e[-1] == ',')) e--;
+            /* monta "R$ <numero>" */
+            out->value[0] = 'R'; out->value[1] = '$'; out->value[2] = ' ';
+            jq_popup_copy(out->value + 3, sizeof out->value - 3, p, (int)(e - p));
+            const char *mon = strstr(t, "MONITOR");
+            if (mon && strstr(mon, "S5")) jq_popup_copy(out->label, sizeof out->label, "MONITOR S5", 10);
+            else if (mon) jq_popup_copy(out->label, sizeof out->label, "MONITOR", 7);
+            else jq_popup_copy(out->label, sizeof out->label, "PRECO", 5);
+            if (strstr(t, "TETO")) jq_popup_copy(out->sub, sizeof out->sub, "BATEU NO SEU TETO!", 19);
+            return 1;
+        }
+    }
+
+    /* horario HH:MM valido */
+    for (const char *p = t; *p; p++) {
+        if (!jq_is_digit(p[0]) || !jq_is_digit(p[1]) || p[2] != ':'
+            || !jq_is_digit(p[3]) || !jq_is_digit(p[4])) continue;
+        int hh = (p[0] - '0') * 10 + (p[1] - '0');
+        int mm = (p[3] - '0') * 10 + (p[4] - '0');
+        if (hh > 23 || mm > 59) continue;
+        if (p > t && jq_is_digit(p[-1])) continue;
+        jq_popup_copy(out->value, sizeof out->value, p, 5);
+        jq_popup_copy(out->label, sizeof out->label, "HORARIO", 7);
+        return 1;
+    }
+
+    /* numero + unidade conhecida / percentual */
+    static const struct { const char *unit; const char *label; } UNITS[] = {
+        { "E-MAILS", "E-MAILS" }, { "E-MAIL", "E-MAILS" },
+        { "EMAILS", "E-MAILS" },  { "EMAIL", "E-MAILS" },
+        { "MENSAGENS", "MENSAGENS" }, { "MENSAGEM", "MENSAGENS" },
+        { "GRAUS", "TEMPERATURA" }, { "KM", "DISTANCIA" },
+        { "MIN", "TEMPO" }, { "HORAS", "TEMPO" }, { "HORA", "TEMPO" },
+        { "DIAS", "PRAZO" }, { "DIA", "PRAZO" },
+    };
+    for (const char *p = t; *p; p++) {
+        if (!jq_is_digit(*p)) continue;
+        if (p > t && (jq_is_digit(p[-1]) || p[-1] == '.' || p[-1] == ',')) continue;
+        const char *e = p;
+        while (jq_is_digit(*e)) e++;
+        if (e - p > 4) { p = e - 1; continue; } /* ano/numero longo: fora */
+        if (*e == '%') {
+            jq_popup_copy(out->value, sizeof out->value, p, (int)(e - p) + 1);
+            jq_popup_copy(out->label, sizeof out->label,
+                          strstr(t, "BATERIA") ? "BATERIA" : "PORCENTO", 8);
+            return 1;
+        }
+        const char *u = e;
+        while (*u == ' ') u++;
+        for (size_t i = 0; i < sizeof UNITS / sizeof UNITS[0]; i++) {
+            size_t ul = strlen(UNITS[i].unit);
+            if (!strncmp(u, UNITS[i].unit, ul)
+                && !(u[ul] >= 'A' && u[ul] <= 'Z')) {
+                /* valor = numero + espaco + unidade (como veio) */
+                int vlen = (int)((u + ul) - p);
+                if (vlen < (int)sizeof out->value) {
+                    jq_popup_copy(out->value, sizeof out->value, p, vlen);
+                    jq_popup_copy(out->label, sizeof out->label,
+                                  UNITS[i].label, (int)strlen(UNITS[i].label));
+                    return 1;
+                }
+            }
+        }
+        p = e - 1;
+    }
+    return 0;
+}
+
+/* Override do simulador: "ROTULO|VALOR|SUB" (sub opcional). */
+static inline int jq_popup_parse_override(const char *s, jq_popup_t *out) {
+    if (!s || !out) return 0;
+    static char t[96];
+    jq_caption_fold(t, sizeof t, s);
+    char *bar1 = strchr(t, '|');
+    if (!bar1) return 0;
+    *bar1 = 0;
+    char *bar2 = strchr(bar1 + 1, '|');
+    if (bar2) *bar2 = 0;
+    if (!t[0] || !bar1[1]) return 0;
+    jq_popup_copy(out->label, sizeof out->label, t, (int)strlen(t));
+    jq_popup_copy(out->value, sizeof out->value, bar1 + 1, (int)strlen(bar1 + 1));
+    jq_popup_copy(out->sub, sizeof out->sub, bar2 ? bar2 + 1 : "",
+                  bar2 ? (int)strlen(bar2 + 1) : 0);
+    return 1;
+}
+
+/* ---------- sono de bateria ---------- */
+#define JQ_SLEEP_AFTER_S 30.0f   /* sem interacao -> tela de sono economico */
+#define JQ_POWEROFF_AFTER_S 150.0f /* na bateria: desliga de verdade (placa) */
+
+typedef enum {
+    JQ_SLEEP_NONE = 0, JQ_SLEEP_ENTER, JQ_SLEEP_POWEROFF
+} jq_sleep_action_t;
+
+/* busy = escuta/fala/fidget ativo/jogo/cena: nunca dorme por cima.
+ * sleeping = ja esta na tela de sono; o corte de energia so na bateria. */
+static inline jq_sleep_action_t jq_sleep_decide(float idle_s, int busy,
+                                                int sleeping, int on_battery) {
+    if (busy) return JQ_SLEEP_NONE;
+    if (sleeping)
+        return (on_battery && idle_s >= JQ_POWEROFF_AFTER_S)
+             ? JQ_SLEEP_POWEROFF : JQ_SLEEP_NONE;
+    return idle_s >= JQ_SLEEP_AFTER_S ? JQ_SLEEP_ENTER : JQ_SLEEP_NONE;
+}

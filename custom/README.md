@@ -638,3 +638,67 @@ no simulador, `JQ_SIM_HAPTIC=1` registra "vibra N ms" no stderr.
 A carinha branca de espera, que tinha saído do menu na v10, foi
 removida de vez do código na noite de 27/12/2026 a pedido do Ti
 ("Feio demais pode tirar").
+
+## Atividade, popup de dado e sono de bateria (28/12/2026)
+
+Três ideias do Pana Jarvis adaptadas, mockups aprovados pelo Ti antes
+do código. Lógica pura em `include/jq_status.h`, teste em
+`tests/test_status.c` (11 suítes verdes).
+
+- **Cartel de atividade**: nas telas Escuta/Respondendo, pílula escura
+  com borda/pontinho na cor do estado e texto "PENSANDO - 14S" (passou
+  de um minuto, "1M15S"). O estado e o cronômetro vêm do SDK
+  (`muse_pose_t.mode`/`mode_t`, que zera ao trocar de estado):
+  OUVINDO azul, PENSANDO roxo, FALANDO verde, ERRO vermelho. Limite
+  honesto: o SDK não expõe nome de ferramenta, então nada de
+  "buscando/lendo" inventado. Override: `JQ_SIM_ACTIVITY=pensando:14`.
+- **Popup de dado grande**: quando a legenda da resposta contém preço
+  em R$, horário HH:MM válido, percentual ou número com unidade
+  conhecida (e-mails, mensagens, graus, km, min, horas, dias), um
+  cartão com faixa âmbar de rótulo, o dado gigante e linha de apoio
+  aparece por 6 s sobre a tela, sem esconder a cara; toque dispensa.
+  Regra conservadora: número solto ("3 cachorros", ano) não vira
+  popup. Override: `JQ_SIM_POPUP="MONITOR S5|R$ 1.250|bateu no seu teto!"`.
+- **Sono de bateria**: 30 s sem interação fora de conversa, fidget,
+  jogo e cena de cuidado → tela de sono econômico (preto puro AMOLED,
+  relógio grande âmbar, face dormindo, bateria e "TOQUE PRA
+  ACORDAR"), com o mesmo deslocamento anti burn-in do AOD. Toque,
+  botão (mode) ou movimento (`juquinha_ui_motion()`, gancho pro IMU
+  da placa) acordam pra Home. Na bateria, aos 150 s sem interação o
+  firmware pede o corte de energia (`muse_input_request_power_off`) —
+  isso só acontece na placa de verdade; no simulador a tela de sono
+  é o que se prova. O percentual vem de `muse_state_power()` quando a
+  placa expõe; sem dado, o ícone some em vez de inventar número.
+  Overrides: `JQ_SIM_PAGE=sono`, `JQ_SIM_BATTERY=82`. O AOD manual
+  pela luinha continua existindo; o sono é o automático, e o timeout
+  de 2 min dos fidgets pro AOD segue como estava.
+
+Screenshots reais 466×466: `sim-atividade-redonda`,
+`sim-popup-dado-redonda` e `sim-sono-bateria-redonda` (comparáveis
+aos mockups `mockup-*-redonda`).
+
+### Cara por estado do agente (28/12/2026)
+
+Pedido do Ti depois de saber que o SDK não expõe busca/lê/escreve:
+a cara muda só pelos quatro estados reais, com transição suave
+(`jq_face_step`, ~0,3 s) e lógica pura em
+`jq_face_for_activity()` (`include/jq_face.h`, que ganhou olhar
+direcionado `gaze_x/gaze_y` no brilho do olho; teste em
+`tests/test_status.c`).
+
+- **OUVINDO**: corpo de orelha em pé, olho arregalado atento, boca
+  fechada.
+- **PENSANDO**: olho semicerrado olhando pra cima/lado,
+  sobrancelha de concentração, boquinha pequena e pontinhos roxos
+  animados do lado da cabeça.
+- **FALANDO**: olho vivo e boca abrindo/fechando no lip-sync (no
+  simulador sem nível de voz, envelope simples pra não congelar).
+- **ERRO**: orelha caída, sobrancelha pra dentro, boca virada,
+  sem blush e selinho vermelho "!" — puto/confuso sem ficar feio.
+
+Fora da conversa o humor do bichinho continua mandando (Home,
+Cuidar, Apertar intactos). Screenshots reais 466×466 com cartel:
+`sim-cara-{ouvindo,pensando,falando,erro}-redonda`, gerados com
+`JQ_SIM_ACTIVITY=<estado>:<segundos>` + cenário `face=` do
+simulador. Limite: na placa, a troca de cara acompanha o `mode`
+real do SDK; conversa de verdade só prova com a placa pareada.

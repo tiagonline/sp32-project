@@ -83,6 +83,20 @@
  * parede do labirinto), Apertar com o sprite do Juquinha amassando,
  * som no alto-falante via muse_voice_play_sound (placa) e vibracao
  * por evento no GPIO16 (jq_haptic.h; simulador: JQ_SIM_HAPTIC=1).
+ * Atividade/popup/sono (28/12/2026, mockups aprovados, jq_status.h):
+ * cartel com estado do SDK + cronometro (sem nome de ferramenta),
+ * popup de dado grande extraido da resposta (toque dispensa) e sono
+ * economico apos 30 s sem interacao (preto puro, relogio, bateria;
+ * na bateria o corte de energia aos 150 s so acontece na placa).
+ * AOD manual (luinha) continua existindo; o sono e o automatico.
+ *   JQ_SIM_PAGE=sono  JQ_SIM_BATTERY=82
+ *   JQ_SIM_ACTIVITY=pensando:14
+ *   JQ_SIM_POPUP="MONITOR S5|R$ 1.250|bateu no seu teto!"
+ * Cara por estado (28/12/2026, pedido do Ti): ouvindo orelha em pe e
+ * olho atento, pensando olho pra cima/lado com pontinhos, falando boca
+ * no lip-sync, erro puto/confuso com selinho "!". So os estados que o
+ * SDK expoe; transicao suave pelo jq_face_step. Humor do bichinho
+ * continua mandando fora da conversa.
  */
 #define _POSIX_C_SOURCE 200809L
 #include "muse_pixel.h"
@@ -97,8 +111,10 @@
 #include "jq_save.h"
 #include "jq_caption.h"
 #include "jq_haptic.h"
+#include "jq_status.h"
 #ifdef ESP_PLATFORM
 #include "driver/gpio.h"
+#include "muse_input.h" /* muse_input_request_power_off */
 #include "esp_timer.h"
 #endif
 #ifdef ESP_PLATFORM
@@ -117,7 +133,7 @@ enum { PAGE_HOME = 0, PAGE_ESCUTA, PAGE_RESPONDENDO, PAGE_AGENDA,
        PAGE_SPINNER, PAGE_VIOLAO, PAGE_CATRACA, PAGE_BOLINHA, PAGE_LABIRINTO,
        PAGE_ZIPER, PAGE_MENU, PAGE_NEWTON, PAGE_BOLHAS, PAGE_DINO,
        PAGE_CUIDAR, PAGE_BRINCAR, PAGE_ESTUDAR, PAGE_COMER, PAGE_BANHO,
-       PAGE_SAUDE, PAGE_DORMIR, PAGE_AOD, PAGE_COUNT };
+       PAGE_SAUDE, PAGE_DORMIR, PAGE_SONO, PAGE_AOD, PAGE_COUNT };
 enum { ENV_DIA = 0, ENV_NOITE, ENV_CHUVA };
 enum { D_NEUTRO, D_FELIZ, D_PISCANDO, D_OUVINDO, D_FALA0, D_FALA1, D_FALA2,
        D_FALA3, D_PUTO, D_SARCASTICO, D_CHORO, D_SONO, D_FOME, D_COUNT };
@@ -157,6 +173,15 @@ static jq_fidgets_t s_fg;
 static uint32_t fg_now_ms(void) { return FG_EPOCH_MS + (uint32_t)(s_t * 1000.0f); }
 static float s_last_touch_up_t = -10.0f;
 static char s_caption[40] = "PODE DEIXAR COMIGO";
+/* atividade/popup/sono (jq_status.h) */
+static jq_activity_t s_act = JQ_ACT_NONE;
+static float s_act_secs;
+static int s_act_forced;              /* JQ_SIM_ACTIVITY (screenshot) */
+static jq_popup_t s_popup;
+static float s_popup_until = -1.0f;   /* <0 = sem popup */
+static float s_last_interact;         /* ultimo toque/conversa (sono) */
+static int s_battery_pct = -1;        /* -1 = sem dado, nao inventa */
+static int s_charging, s_on_battery, s_poweroff_sent;
 
 static const struct { int x, y, scale_pct; } PLACE[PAGE_COUNT] = {
     { 56, 76, 86 }, { 36, 76, 88 }, { 20, 78, 92 }, { 82, 160, 50 },
@@ -165,7 +190,7 @@ static const struct { int x, y, scale_pct; } PLACE[PAGE_COUNT] = {
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 56, 62, 86 },
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
-    { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
+    { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
 };
 
 /* atalhos vaga-lume da Home (centros logicos 233) + lua do AOD */
@@ -248,9 +273,11 @@ static const char *glyph(char c) {
     case 'X': return "# # # #  #  # # # #";
     case 'Y': return "# # # #  #   #   # ";
     case 'Z': return "###   #  #  #   ###";
-    case '.': return "               #   ";
+    case '.': return "            ##  ##  ";
     case '!': return " #   #   #       # ";
     case '%': return "# #   #  #  #   # #";
+    case '$': return " #  ### ##   ## ### ";
+    case '+': return "     #  ###  #     ";
     case '-': return "       ###         ";
     case ',': return "              #  # ";
     case '^': return " #  # #            ";
@@ -354,7 +381,8 @@ static void goto_page(int page) {
                  : page == PAGE_LUZES ? JQ_SCREEN_LIGHTS
                  : page == PAGE_CLIMA ? JQ_SCREEN_WEATHER
                  : page == PAGE_MENU ? JQ_SCREEN_NAV
-                 : page == PAGE_AOD ? JQ_SCREEN_AOD : JQ_SCREEN_HOME);
+                 : page == PAGE_AOD || page == PAGE_SONO ? JQ_SCREEN_AOD
+                 : JQ_SCREEN_HOME);
 }
 /* Placa: NVS. Simulador: arquivo em JQ_SIM_SAVE. */
 static int store_read(jq_save_t *s) {
@@ -589,6 +617,23 @@ static void ensure_init(void) {
         strncpy(s_caption, cap, sizeof(s_caption) - 1);
         jq_caption_set(&s_cap, cap);
         s_cap_t = s_t;
+        if (jq_popup_extract(cap, &s_popup)) s_popup_until = 1.0e9f;
+    }
+    { const char *pop = getenv("JQ_SIM_POPUP");
+      if (pop && jq_popup_parse_override(pop, &s_popup))
+          s_popup_until = 1.0e9f; /* screenshot: nao expira */
+      const char *act = getenv("JQ_SIM_ACTIVITY");
+      if (act) { /* "pensando:14" forca o cartel p/ screenshot */
+          s_act = !strncmp(act, "ouvindo", 7) ? JQ_ACT_OUVINDO
+                : !strncmp(act, "pensando", 8) ? JQ_ACT_PENSANDO
+                : !strncmp(act, "falando", 7) ? JQ_ACT_FALANDO
+                : !strncmp(act, "erro", 4) ? JQ_ACT_ERRO : JQ_ACT_NONE;
+          const char *colon = strchr(act, ':');
+          s_act_secs = colon ? (float)atof(colon + 1) : 0.0f;
+          s_act_forced = s_act != JQ_ACT_NONE;
+      }
+      const char *bat = getenv("JQ_SIM_BATTERY");
+      if (bat) s_battery_pct = atoi(bat);
     }
     const char *pg = getenv("JQ_SIM_PAGE");
     if (pg) {
@@ -617,6 +662,7 @@ static void ensure_init(void) {
               : !strcmp(pg, "banho") ? PAGE_BANHO
               : !strcmp(pg, "saude") ? PAGE_SAUDE
               : !strcmp(pg, "dormir") ? PAGE_DORMIR
+              : !strcmp(pg, "sono") ? PAGE_SONO
               : !strcmp(pg, "aod") ? PAGE_AOD : PAGE_HOME;
         if (p == PAGE_BRINCAR) jq_catch_start(&s_catch, 7);
         if (p == PAGE_ESTUDAR) jq_quiz_start(&s_quiz, 7);
@@ -773,7 +819,16 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
     int lx = sx * JQ_ART_W / 466, ly = sy * JQ_ART_W / 466;
     uint32_t now = fg_now_ms();
     s_fg.last_touch_ms = now;
+    s_last_interact = s_t; /* qualquer toque adia o sono economico */
     if (phase == 2) s_last_touch_up_t = s_t;
+    if (s_page == PAGE_SONO) {
+        if (phase == 0) goto_page(PAGE_HOME); /* toque acorda */
+        return;
+    }
+    if (phase == 0 && s_popup_until > s_t) {
+        s_popup_until = -1.0f; /* toque dispensa o popup de dado */
+        return;
+    }
     if (s_page == PAGE_AOD) {
         if (phase == 0) goto_page(PAGE_HOME);
         return;
@@ -936,6 +991,13 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
     jq_event(&s_jq, JQ_EV_PET, 0); /* toque no caramelo = carinho */
 }
 
+/* Movimento (IMU na placa chama isto): acorda do sono economico. */
+void juquinha_ui_motion(void) {
+    ensure_init();
+    s_last_interact = s_t;
+    if (s_page == PAGE_SONO) goto_page(PAGE_HOME);
+}
+
 /* Compat: CLICKED antigo vira toque sintetico so se o toque completo
  * nao tiver acabado de acontecer (evita disparo duplo). */
 void juquinha_ui_tap(int sx, int sy) {
@@ -963,6 +1025,9 @@ static void face_update(uint32_t dt_ms) {
         JQF_NEUTRO, JQF_FELIZ, JQF_NEUTRO, JQF_OUVINDO, JQF_NEUTRO, JQF_NEUTRO, JQF_NEUTRO,
         JQF_NEUTRO, JQF_BRAVO, JQF_SARCASTICO, JQF_TRISTE, JQF_SONO, JQF_FOME };
     jq_face_t to = jq_face_target(MOOD[s_dog]);
+    int conversa = (s_page == PAGE_ESCUTA || s_page == PAGE_RESPONDENDO)
+                && s_act != JQ_ACT_NONE;
+    if (conversa) to = jq_face_for_activity(s_act);
     if (s_dog >= D_FALA0 && s_dog <= D_FALA3) {
         static const float OPEN[4] = { 0.0f, 0.4f, 1.0f, 0.6f };
         to.mouth = OPEN[s_dog - D_FALA0];
@@ -971,6 +1036,12 @@ static void face_update(uint32_t dt_ms) {
     static int ready;
     if (!ready) { s_face = to; ready = 1; }
     jq_face_step(&s_face, &to, dt_ms ? dt_ms : 33);
+    if (conversa && s_act == JQ_ACT_FALANDO
+        && !(s_dog >= D_FALA0 && s_dog <= D_FALA3)) {
+        /* falando forcado no simulador (sem nivel de voz): envelope
+         * simples pra boca nao ficar congelada no screenshot */
+        s_face.mouth = 0.25f + 0.65f * fabsf(sinf(s_t * 7.0f));
+    }
     if (s_page == PAGE_COMER) { /* efeito de comer no rosto */
         float ph = jq_care_bite_phase(&s_care_scene);
         if (ph >= 0.0f) {
@@ -1051,8 +1122,53 @@ void muse_pixel_render(const muse_pose_t *p) {
     if ((s_page >= PAGE_BOLHA && s_page <= PAGE_DINO)
         && jq_fidgets_timed_out(&s_fg, fg_now_ms()))
         goto_page(PAGE_AOD); /* 2 min sem tocar: AOD, como o resto */
+    /* cartel de atividade: estado generico do SDK + cronometro do
+     * proprio SDK (mode_t zera ao trocar de estado) */
+    if (!s_act_forced) {
+        s_act = p->mode == MUSE_MODE_LISTENING ? JQ_ACT_OUVINDO
+              : p->mode == MUSE_MODE_THINKING ? JQ_ACT_PENSANDO
+              : p->mode == MUSE_MODE_SPEAKING ? JQ_ACT_FALANDO
+              : p->mode == MUSE_MODE_ERROR ? JQ_ACT_ERRO : JQ_ACT_NONE;
+        s_act_secs = p->mode_t;
+    }
+    /* bateria real do SDK (placa); JQ_SIM_BATTERY manda no simulador */
+    if (!getenv("JQ_SIM_BATTERY")) {
+        muse_power_t pw = muse_state_power();
+        s_battery_pct = pw.battery_pct;
+        s_charging = pw.charging;
+        s_on_battery = muse_state_on_battery_real();
+    } else {
+        s_on_battery = 1;
+    }
+    /* sono economico: 30 s sem interacao fora de conversa/fidget/jogo/
+     * cena de cuidado; na bateria, corte de energia aos 150 s (placa).
+     * AOD manual pela luinha continua sendo outra tela. */
+    {
+        int conversa = p->mode == MUSE_MODE_LISTENING
+                    || p->mode == MUSE_MODE_THINKING
+                    || p->mode == MUSE_MODE_SPEAKING;
+        if (conversa) s_last_interact = s_t;
+        int elegivel = s_page == PAGE_HOME || s_page == PAGE_AGENDA
+                    || s_page == PAGE_LUZES || s_page == PAGE_CLIMA
+                    || s_page == PAGE_CUIDAR || s_page == PAGE_MENU;
+        int busy = conversa || (!elegivel && s_page != PAGE_SONO)
+                || s_popup_until > s_t;
+        jq_sleep_action_t act = jq_sleep_decide(s_t - s_last_interact, busy,
+                                                s_page == PAGE_SONO,
+                                                s_on_battery);
+        if (act == JQ_SLEEP_ENTER) goto_page(PAGE_SONO);
+        else if (act == JQ_SLEEP_POWEROFF && !s_poweroff_sent) {
+            s_poweroff_sent = 1;
+#ifdef ESP_PLATFORM
+            muse_input_request_power_off(); /* corte so na placa */
+#endif
+        }
+        if (s_page != PAGE_SONO) s_poweroff_sent = 0;
+    }
     s_bob = ((int)(p->t / 0.9f) % 2) ? 1 : 0;
-    if (s_page == PAGE_AOD) {
+    if (s_page == PAGE_SONO) {
+        s_dog = D_SONO;
+    } else if (s_page == PAGE_AOD) {
         s_dog = (s_hour >= 22 || s_hour < 6 || s_jq.emotion == JQ_EMO_SLEEPY)
               ? D_SONO : dog_for_emotion(s_jq.emotion);
         if (s_dog == D_NEUTRO && ((int)(p->t * 2) % 9) == 0) s_dog = D_NEUTRO;
@@ -1072,6 +1188,15 @@ void muse_pixel_render(const muse_pose_t *p) {
                   : s_page == PAGE_SAUDE && s_care_scene.done ? D_SARCASTICO
                   : s_page == PAGE_COMER && !s_care_scene.done ? D_FOME
                   : D_FELIZ;
+    }
+    if ((s_page == PAGE_ESCUTA || s_page == PAGE_RESPONDENDO)
+        && s_act != JQ_ACT_NONE) {
+        /* corpo acompanha a cara do estado: orelha em pe ouvindo,
+         * orelha caida no erro; falando mantem o lip-sync */
+        s_dog = s_act == JQ_ACT_OUVINDO ? D_OUVINDO
+              : s_act == JQ_ACT_ERRO ? D_PUTO
+              : s_act == JQ_ACT_PENSANDO ? D_NEUTRO
+              : (s_dog >= D_FALA0 && s_dog <= D_FALA3) ? s_dog : D_FALA2;
     }
     pet_tick(dt_ms);
     if (s_page == PAGE_APERTAR) { /* Apertar com o Juquinha (v10) */
@@ -1107,6 +1232,10 @@ static int clock_overlay(int lx, int ly, uint16_t *out) {
 void juquinha_set_caption(const char *utf8) {
     jq_caption_set(&s_cap, utf8 ? utf8 : "");
     s_cap_t = s_t;
+    s_last_interact = s_t;
+    /* dado destacado na resposta vira popup grande por 6 s */
+    if (jq_popup_extract(utf8 ? utf8 : "", &s_popup))
+        s_popup_until = s_t + 6.0f;
 }
 
 static int balloon_overlay(int lx, int ly, uint16_t *out) {
@@ -1129,6 +1258,122 @@ static int caption_overlay(int lx, int ly, const char *text, uint16_t *out) {
                                                : rgb565(255, 248, 235);
     return 1;
 }
+/* Cartel de atividade (mockup aprovado): pilula escura com borda e
+ * pontinho na cor do estado, texto branco "PENSANDO - 14s". */
+static int activity_overlay(int lx, int ly, uint16_t *out) {
+    if (s_act == JQ_ACT_NONE) return 0;
+    if (s_page != PAGE_ESCUTA && s_page != PAGE_RESPONDENDO) return 0;
+    if (!in_rrect(lx, ly, 34, 196, 199, 220, 11)) return 0;
+    unsigned c = jq_activity_color(s_act);
+    uint16_t cor = rgb565((int)(c >> 16) & 255, (int)(c >> 8) & 255, (int)c & 255);
+    int borda = !in_rrect(lx, ly, 36, 198, 197, 218, 10);
+    char buf[40];
+    jq_activity_format(s_act, s_act_secs, buf, sizeof buf);
+    if (text_hit(buf, 124, 203, 2, lx, ly)) *out = rgb565(255, 248, 235);
+    else if (in_circle(lx, ly, 49, 208, 4)) *out = cor;
+    else if (borda) *out = cor;
+    else *out = blend565(rgb565(20, 12, 32), cor, 22);
+    return 1;
+}
+
+/* Sinais da cara por estado: pontinhos animados pensando, selinho
+ * "!" no erro. Discretos, do lado da cabeca, sem poluir o balao. */
+static int activity_face_overlay(int lx, int ly, uint16_t *out) {
+    if (s_page != PAGE_ESCUTA && s_page != PAGE_RESPONDENDO) return 0;
+    if (s_act == JQ_ACT_PENSANDO) {
+        for (int i = 0; i < 3; i++) {
+            int cx = 166 + 15 * i, cy = 108 - 5 * i;
+            float ph = fmodf(s_t * 1.6f + i * 0.33f, 1.0f);
+            int r = ph < 0.5f ? 3 + (int)(3 * ph * 2) : 6 - (int)(3 * (ph - 0.5f) * 2);
+            if (in_circle(lx, ly, cx, cy, r + 2)) {
+                *out = in_circle(lx, ly, cx, cy, r)
+                     ? rgb565(180, 92, 255) : rgb565(255, 248, 235);
+                return 1;
+            }
+        }
+    } else if (s_act == JQ_ACT_ERRO) {
+        if (in_circle(lx, ly, 186, 104, 14)) {
+            *out = text_hit("!", 186, 96, 3, lx, ly) ? rgb565(255, 248, 235)
+                 : in_circle(lx, ly, 186, 104, 12) ? rgb565(224, 60, 60)
+                 : rgb565(255, 248, 235);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Popup de dado grande (mockup aprovado): cartao com faixa ambar de
+ * rotulo, dado gigante e linha de apoio; Juquinha aparece acima. */
+static int popup_overlay(int lx, int ly, uint16_t *out) {
+    if (s_popup_until <= s_t) return 0;
+    if (!in_rrect(lx, ly, 26, 136, 206, 220, 10)) return 0;
+    int borda = !in_rrect(lx, ly, 28, 138, 204, 218, 9);
+    if (borda) { *out = rgb565(74, 42, 34); return 1; }
+    if (ly < 162) { /* faixa do rotulo */
+        *out = text_hit(s_popup.label, 116, 141, 3, lx, ly)
+             ? rgb565(74, 42, 34) : rgb565(255, 176, 60);
+        return 1;
+    }
+    int vl = (int)strlen(s_popup.value);
+    int vscale = vl <= 8 ? 5 : vl <= 11 ? 4 : 3;
+    if (text_hit(s_popup.value, 116, 166, vscale, lx, ly)) {
+        *out = rgb565(52, 32, 96); return 1;
+    }
+    if (s_popup.sub[0] && text_hit(s_popup.sub, 116, 200, 2, lx, ly)) {
+        *out = rgb565(146, 104, 72); return 1;
+    }
+    *out = rgb565(255, 248, 235);
+    return 1;
+}
+
+/* Sono economico (mockup aprovado): preto puro AMOLED, relogio grande
+ * ambar, face dormindo, bateria (so com dado real) e aviso curto.
+ * Anti burn-in com o mesmo deslocamento do AOD. */
+static uint16_t sono_pixel(int lx, int ly) {
+    int dx, dy;
+    jq_aod_offset((uint32_t)(s_t * 1000.0f), &dx, &dy);
+    int cx = 116 + dx / 2;
+    char buf[8];
+    buf[0] = '0' + s_hour / 10; buf[1] = '0' + s_hour % 10; buf[2] = ':';
+    buf[3] = '0' + s_min / 10; buf[4] = '0' + s_min % 10; buf[5] = 0;
+    if (text_hit(buf, cx, 14 + dy / 2, 6, lx, ly))
+        return rgb565(255, 176, 60);
+    /* cabeca dormindo recortada do sprite, maior que a do AOD */
+    int face_w = 128, face_h = face_w * 86 / 112;
+    int x0 = cx - face_w / 2, y0 = 54 + dy / 2;
+    if (lx >= x0 && lx < x0 + face_w && ly >= y0 && ly < y0 + face_h) {
+        int sx = 14 + (lx - x0) * 112 / face_w;
+        int sy = 4 + (ly - y0) * 86 / face_h;
+        uint8_t idx = DOG_PIX[D_SONO][sy * JQ_DOG_W + sx];
+        uint16_t fc;
+        if (face_overlay(sx, sy, &fc)) return dim565(fc, 85);
+        if (idx) return dim565(DOG_PAL[D_SONO][idx], 85);
+    }
+    if (text_hit("Z", cx + 52, 62 + dy / 2, 2, lx, ly))
+        return rgb565(140, 170, 220);
+    /* bateria: icone + percentual, so quando ha dado de verdade */
+    if (s_battery_pct >= 0) {
+        int pct = s_battery_pct > 100 ? 100 : s_battery_pct;
+        int bx0 = cx - 44, bx1 = cx + 6, by0 = 162 + dy / 2, by1 = by0 + 16;
+        uint16_t verde = pct <= 15 ? rgb565(255, 92, 92) : rgb565(90, 220, 130);
+        if (lx >= bx1 + 1 && lx <= bx1 + 4 && ly >= by0 + 5 && ly <= by0 + 11)
+            return verde; /* terminalzinho */
+        if (in_rrect(lx, ly, bx0, by0, bx1, by1, 4)) {
+            int borda = !in_rrect(lx, ly, bx0 + 2, by0 + 2, bx1 - 2, by1 - 2, 3);
+            if (borda) return verde;
+            int fill = bx0 + 3 + (bx1 - bx0 - 6) * pct / 100;
+            return lx <= fill ? verde : rgb565(24, 34, 28);
+        }
+        snprintf(buf, sizeof buf, "%d%%", pct);
+        if (text_hit(buf, cx + 32, by0 + 1, 3, lx, ly)) return verde;
+        if (s_charging && text_hit("+", cx - 56, by0 + 1, 3, lx, ly))
+            return verde;
+    }
+    if (text_hit("TOQUE PRA ACORDAR", cx, 192 + dy / 2, 2, lx, ly))
+        return rgb565(170, 160, 150);
+    return 0; /* preto AMOLED */
+}
+
 /* icone vaga-lume: brilho pulsante + icone + rotulo */
 static int shortcut_overlay(int lx, int ly, uint16_t *out) {
     for (int i = 0; i < 4; i++) {
@@ -3066,6 +3311,8 @@ static uint16_t fg_styled(int lx, int ly) {
 static uint16_t pixel_at(int lx, int ly) {
     if (lx < 0 || lx >= JQ_ART_W || ly < 0 || ly >= JQ_ART_W) return 0;
     if (s_page == PAGE_AOD) return aod_pixel(lx, ly);
+    if (s_page == PAGE_SONO) return sono_pixel(lx, ly);
+    { uint16_t po; if (popup_overlay(lx, ly, &po)) return po; }
     if (s_page >= PAGE_BOLHA && s_page <= PAGE_DINO && s_page != PAGE_MENU)
         return fg_styled(lx, ly);
     if (s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR) return game_pixel(lx, ly);
@@ -3121,6 +3368,8 @@ static uint16_t pixel_at(int lx, int ly) {
     if (agenda_overlay(lx, ly, &out)) return out;
     if ((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && balloon_overlay(lx, ly, &out))
         return out;
+    if (activity_overlay(lx, ly, &out)) return out;
+    if (activity_face_overlay(lx, ly, &out)) return out;
     if (s_page == PAGE_RESPONDENDO && !s_cap.n && caption_overlay(lx, ly, s_caption, &out)) return out;
     if (s_page == PAGE_ESCUTA && !s_cap.n && caption_overlay(lx, ly, "OUVINDO", &out)) return out;
     /* cena + sprite */

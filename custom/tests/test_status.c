@@ -1,0 +1,81 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "jq_status.h"
+#include "jq_face.h"
+
+int main(void) {
+    char buf[40];
+    /* etiqueta: estado + cronometro, sem ferramenta inventada */
+    assert(jq_activity_format(JQ_ACT_PENSANDO, 14.2f, buf, sizeof buf));
+    assert(!strcmp(buf, "PENSANDO - 14S"));
+    assert(jq_activity_format(JQ_ACT_OUVINDO, 0.0f, buf, sizeof buf));
+    assert(!strcmp(buf, "OUVINDO - 0S"));
+    assert(jq_activity_format(JQ_ACT_FALANDO, 75.0f, buf, sizeof buf));
+    assert(!strcmp(buf, "FALANDO - 1M15S"));
+    assert(jq_activity_format(JQ_ACT_ERRO, 3.9f, buf, sizeof buf));
+    assert(!strcmp(buf, "ERRO - 3S"));
+    assert(!jq_activity_format(JQ_ACT_NONE, 9.0f, buf, sizeof buf));
+    assert(buf[0] == 0);
+    assert(jq_activity_color(JQ_ACT_PENSANDO) == 0xB45CFFu);
+
+    /* popup: positivos */
+    jq_popup_t p;
+    assert(jq_popup_extract("O monitor S5 baixou pra R$ 1.250, bateu no seu teto!", &p));
+    assert(!strcmp(p.label, "MONITOR S5"));
+    assert(!strcmp(p.value, "R$ 1.250"));
+    assert(!strcmp(p.sub, "BATEU NO SEU TETO!"));
+    assert(jq_popup_extract("sai por R$89,90 na Shopee", &p));
+    assert(!strcmp(p.label, "PRECO") && !strcmp(p.value, "R$ 89,90"));
+    assert(jq_popup_extract("te lembro as 14:32 em ponto", &p));
+    assert(!strcmp(p.label, "HORARIO") && !strcmp(p.value, "14:32"));
+    assert(jq_popup_extract("voce tem 3 e-mails sem responder", &p));
+    assert(!strcmp(p.value, "3 E-MAILS"));
+    assert(jq_popup_extract("bateria em 82% agora", &p));
+    assert(!strcmp(p.label, "BATERIA") && !strcmp(p.value, "82%"));
+    assert(jq_popup_extract("faz 31 graus la fora", &p));
+    assert(!strcmp(p.value, "31 GRAUS"));
+
+    /* popup: negativos (numero solto nao vira cartao) */
+    assert(!jq_popup_extract("tenho 3 cachorros em casa", &p));
+    assert(!jq_popup_extract("estamos no capitulo 12 da serie", &p));
+    assert(!jq_popup_extract("isso foi em 2026, faz tempo", &p));
+    assert(!jq_popup_extract("pode deixar comigo, ja resolvo", &p));
+    assert(!jq_popup_extract("reuniao as 25:99 nao existe", &p));
+    assert(!jq_popup_extract("", &p));
+
+    /* override do simulador */
+    assert(jq_popup_parse_override("MONITOR S5|R$ 1.250|bateu no seu teto!", &p));
+    assert(!strcmp(p.label, "MONITOR S5") && !strcmp(p.value, "R$ 1.250"));
+    assert(!strcmp(p.sub, "BATEU NO SEU TETO!"));
+    assert(jq_popup_parse_override("HORARIO|14:32", &p) && p.sub[0] == 0);
+    assert(!jq_popup_parse_override("sem barra nenhuma", &p));
+
+    /* sono: 30 s entra, ocupado nunca, corte so na bateria aos 150 s */
+    assert(jq_sleep_decide(29.0f, 0, 0, 1) == JQ_SLEEP_NONE);
+    assert(jq_sleep_decide(30.0f, 0, 0, 1) == JQ_SLEEP_ENTER);
+    assert(jq_sleep_decide(600.0f, 1, 0, 1) == JQ_SLEEP_NONE);
+    assert(jq_sleep_decide(149.0f, 0, 1, 1) == JQ_SLEEP_NONE);
+    assert(jq_sleep_decide(150.0f, 0, 1, 1) == JQ_SLEEP_POWEROFF);
+    assert(jq_sleep_decide(600.0f, 0, 1, 0) == JQ_SLEEP_NONE); /* na tomada fica */
+    /* cara por estado: quatro expressoes distinguiveis, so estados
+     * que o SDK expoe (nada de ferramenta inventada) */
+    jq_face_t fo = jq_face_for_activity(JQ_ACT_OUVINDO);
+    jq_face_t fp = jq_face_for_activity(JQ_ACT_PENSANDO);
+    jq_face_t ff = jq_face_for_activity(JQ_ACT_FALANDO);
+    jq_face_t fe = jq_face_for_activity(JQ_ACT_ERRO);
+    assert(fo.open == 1.0f && fo.mouth == 0.0f);        /* atento, boca fechada */
+    assert(fp.gaze_x > 0.5f && fp.gaze_y < -0.5f);      /* olho pra cima/lado */
+    assert(fp.open < fo.open && fp.mouth > 0.0f);       /* concentracao */
+    assert(ff.open == 1.0f && ff.curve > 0.5f);         /* olho vivo falando */
+    assert(fe.brow == -1.0f && fe.curve == -1.0f);      /* puto/confuso */
+    assert(fe.blush == 0.0f && fo.blush > fe.blush);
+    /* transicao suave: meio caminho nao pula direto pro alvo */
+    jq_face_t cur = fo;
+    jq_face_step(&cur, &fe, 33);
+    assert(cur.brow < 0.0f && cur.brow > -1.0f);
+    for (int i = 0; i < 60; i++) jq_face_step(&cur, &fe, 33);
+    assert(cur.brow < -0.95f && cur.curve < -0.95f);    /* chega no erro */
+    puts("test_status: OK");
+    return 0;
+}

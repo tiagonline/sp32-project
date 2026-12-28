@@ -107,6 +107,19 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     Limites: som e vibração só provam na placa; no simulador a
     vibração registra com `JQ_SIM_HAPTIC=1`. São 11 fidgets +
     VOLTAR no menu.
+12. **Atividade, popup de dado e sono de bateria (28/12/2026)**:
+    cartel com o estado do SDK e cronômetro nas telas de conversa
+    (OUVINDO/PENSANDO/FALANDO/ERRO — sem nome de ferramenta, que o
+    SDK não expõe), popup grande quando a resposta traz preço,
+    horário, percentual ou número com unidade (toque dispensa) e
+    sono econômico após 30 s sem interação: preto puro, relógio
+    grande, bateria e "TOQUE PRA ACORDAR" (o AOD manual da luinha
+    continua). Na bateria, o corte de energia aos 150 s só acontece
+    na placa. Lógica pura em `jq_status.h`, com testes. A cara
+    acompanha o estado: ouvindo de orelha em pé e olho atento,
+    pensando de olho pra cima/lado com pontinhos, falando com a boca
+    no lip-sync e erro puto/confuso com selinho "!" — transição
+    suave entre estados, humor do bichinho mandando fora da conversa.
 
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
