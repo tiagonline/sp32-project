@@ -503,25 +503,8 @@ int main(void) {
     }
 
 
-    /* --- Traco branco: carinha, Newton, bolhas livres, dino --- */
+    /* --- Traco branco: Newton, bolhas livres, dino --- */
     jq_fidgets_init(&f);
-    /* carinha: olhos seguem o dedo, toque curto troca expressao */
-    ev = jq_face_touch(&f, JQ_TOUCH_DOWN, 190, 60, 1000);
-    assert(ev & JQ_FG_CLICK);
-    assert(f.face.gaze_x > 0.5f && f.face.gaze_y < -0.3f);
-    jq_face_touch(&f, JQ_TOUCH_UP, 190, 60, 1150);
-    assert(f.face.expr == JQ_FACE_SURPRISED && f.face.taps_total == 1);
-    /* arrastar nao troca expressao */
-    jq_face_touch(&f, JQ_TOUCH_DOWN, 60, 116, 2000);
-    jq_face_touch(&f, JQ_TOUCH_MOVE, 180, 116, 2150);
-    jq_face_touch(&f, JQ_TOUCH_UP, 180, 116, 2200);
-    assert(f.face.expr == JQ_FACE_SURPRISED);
-    for (int i = 0; i < 4; i++) { /* cicla e volta pra feliz */
-        jq_face_touch(&f, JQ_TOUCH_DOWN, 116, 116, 3000 + (uint32_t)i * 400);
-        jq_face_touch(&f, JQ_TOUCH_UP, 116, 116, 3100 + (uint32_t)i * 400);
-    }
-    assert(f.face.expr == JQ_FACE_HAPPY);
-
     /* Newton: ponta levantada bate, tec sai, outra ponta sobe */
     jq_fidgets_init(&f);
     assert(f.newton.theta[0] < -0.3f);
@@ -582,7 +565,7 @@ int main(void) {
         jq_fidgets_tick(&f, 1500 + (uint32_t)t * 33, 33);
     assert(f.dino.angle > ang0); /* inercia continua girando */
 
-    printf("test_fidget: OK (%d bolhas, spinner/violao/catraca/bolinha/labirinto/ziper/carinha/newton/bolhas-livres/dino)\n",
+    printf("test_fidget: OK (%d bolhas, spinner/violao/catraca/bolinha/labirinto/ziper/newton/bolhas-livres/dino)\n",
            f.bubble.count);
     return 0;
 }

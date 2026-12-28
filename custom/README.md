@@ -452,7 +452,7 @@ Screenshots reais: `sim-traco3-bolinha` (impacto) + `bolinha2`,
 (teste do reinflar ajustado pros 520 ms + assert da normal de
 impacto). Push pro GitHub só com o Ti mandando.
 
-## Traço branco: som, carinha, Newton, bolhas livres, dino (27/12/2026)
+## Traço branco: som, Newton, bolhas livres, dino (27/12/2026)
 
 Ti: "Implemente fiel ao desenho dele, não quero parecido, quero
 igual o desenho e o efeito do fidget". Implementados os 5 itens
@@ -471,11 +471,6 @@ fino, tela toda sem moldura, física aprovada intacta:
   simulador ainda sem saída de áudio ligada). WAVs de demonstração
   em `som-demo/` pra ouvir. Teste: `tests/test_fidget_sound.c`
   (98 checks).
-- **Carinha branca** (página FIDGETS = idle): dois olhos ovais
-  grandes preenchidos + boquinha curva, olhos seguem o dedo,
-  pisca, toque curto cicla expressões (feliz, surpresa, brava,
-  estrela, coração), toque longo abre o **menu de ícones** 4x3
-  (12 fidgets). Swipe voltar: fidget → menu → carinha → home.
 - **Pêndulo de Newton**: 5 bolinhas brancas preenchidas penduradas
   por linhas finas do topo, colisão elástica entre vizinhas (uma
   entra, uma sai do outro lado), tec seco na batida proporcional
@@ -491,9 +486,9 @@ fino, tela toda sem moldura, física aprovada intacta:
   circunferência (passinhos + balancinho). Girar com o dedo roda
   com inércia curta e tec a cada tick (zumbido se rápido).
 
-Overrides: `JQ_SIM_PAGE=carinha|menu|newton|bolhas|dino`,
-`JQ_SIM_FIDGET=carinha|newton|bolhas|dino`. Screenshots reais
-466×466: `sim-traco4-{carinha,menu,newton,bolhas,dino}` (+
+Overrides: `JQ_SIM_PAGE=menu|newton|bolhas|dino`,
+`JQ_SIM_FIDGET=newton|bolhas|dino`. Screenshots reais
+466×466: `sim-traco4-{menu,newton,bolhas,dino}` (+
 `-redonda`; painel captura 412×412, resize como nas rodadas
 anteriores). Testes: 3 suítes + som passando. Push pro GitHub só
 com o Ti mandando.
@@ -619,9 +614,8 @@ legenda, leitura na tela redonda) só prova com a placa pareada.
 
 Visual novo dos fidgets: o traço branco vira bloco 2×2 tingido na cor
 de cada fidget sobre o preto (`fg_styled`), menu colorido item a item
-e direto — o atalho de fidgets abre o menu de ícones sem passar pela
-carinha, e o último item do menu é VOLTAR (a carinha idle saiu do
-menu; os outros 11 fidgets seguem com física/gestos/sons intactos:
+e direto — o atalho de fidgets abre o menu de ícones, e o último
+item do menu é VOLTAR (11 fidgets com física/gestos/sons intactos:
 zíper puxa, bolinha pega e arremessa com inércia, bolhas estouram).
 Voltar: swipe da borda esquerda ou toque na aba clarinha da borda.
 Cortes corrigidos: zíper deslocado pra cima (toque acompanha),
@@ -641,3 +635,6 @@ trava anti-metralhadora entre pulsos. Teste em `tests/test_haptic.c`
 `sim-v10-{menu,bolinha,ziper,bolhas,apertar,newton}-redonda`.
 Limites: alto-falante, motor e GPIO só provam na placa de verdade;
 no simulador, `JQ_SIM_HAPTIC=1` registra "vibra N ms" no stderr.
+A carinha branca de espera, que tinha saído do menu na v10, foi
+removida de vez do código na noite de 27/12/2026 a pedido do Ti
+("Feio demais pode tirar").

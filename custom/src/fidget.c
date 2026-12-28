@@ -58,7 +58,6 @@ void jq_fidgets_init(jq_fidgets_t *f) {
     }
     jq_bubble_reset(f, 0, 0);
     jq_maze_reset(f, 0x4C414249u); /* "LABI": labirinto inicial fixo */
-    f->face.expr = JQ_FACE_HAPPY;
     f->newton.dragging = -1;
     jq_newton_reset(f);
     f->freebubbles.rng = 0xB011A5u;
@@ -1004,7 +1003,7 @@ static void zipper_tick(jq_fidgets_t *f, uint32_t now_ms, uint32_t dt_ms) {
     }
 }
 
-/* ================= Traco branco (27/12/2026): carinha, Newton,
+/* ================= Traco branco (27/12/2026): Newton,
  * bolhas livres, figurinha sobre o disco =================
  * Desenho e efeito em traco branco no preto, traco fino, tela
  * toda, clique seco por evento. */
@@ -1020,31 +1019,6 @@ int jq_fidgets_drain_events(jq_fidgets_t *f) {
     int ev = f->pending_events;
     f->pending_events = 0;
     return ev;
-}
-
-/* --- carinha: olhos seguem o dedo, toque curto troca expressao --- */
-int jq_face_touch(jq_fidgets_t *f, jq_touch_phase_t ph, int x, int y,
-                  uint32_t now_ms) {
-    jq_face_fidget_t *fc = &f->face;
-    f->last_touch_ms = now_ms;
-    fc->gaze_x = clampf(((float)x - 116.0f) / 90.0f, -1.0f, 1.0f);
-    fc->gaze_y = clampf(((float)y - 116.0f) / 90.0f, -1.0f, 1.0f);
-    if (ph == JQ_TOUCH_DOWN) {
-        fc->touching = true;
-        fc->down_x = x; fc->down_y = y; fc->down_ms = now_ms;
-        return JQ_FG_CLICK;
-    }
-    if (ph == JQ_TOUCH_UP && fc->touching) {
-        fc->touching = false;
-        int dx = x - fc->down_x, dy = y - fc->down_y;
-        if (now_ms - fc->down_ms < 350 && dx * dx + dy * dy < 24 * 24) {
-            fc->expr = (jq_face_expr_t)((fc->expr + 1) % JQ_FACE_COUNT);
-            fc->expr_since_ms = now_ms;
-            fc->taps_total++;
-            return JQ_FG_CLICK;
-        }
-    }
-    return JQ_FG_NONE;
 }
 
 /* --- pendulo de Newton: pendulos acoplados por colisao elastica.

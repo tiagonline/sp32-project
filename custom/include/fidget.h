@@ -41,7 +41,7 @@ enum {
     JQ_FG_BOUNCE = 1 << 9,   /* bolinha bateu na borda (tec seco) */
     JQ_FG_WIN = 1 << 10,     /* labirinto: chegou ao centro */
     JQ_FG_ZIP = 1 << 11,     /* ziper: dente(s) cruzado(s), ver zipper */
-    JQ_FG_CLICK = 1 << 12    /* clique seco: toque/troca/carinha/newton */
+    JQ_FG_CLICK = 1 << 12    /* clique seco: toque/troca/newton */
 };
 
 typedef struct {
@@ -221,24 +221,6 @@ typedef struct {
 } jq_zipper_fidget_t;
 
 
-/* --- carinha branca (27/12/2026): idle/menu.
- * Dois olhos ovais grandes brancos preenchidos + boquinha curva no
- * preto; expressoes feliz/surpresa/brava/estrela/coracao; olhos
- * seguem o dedo; toque curto troca a expressao. --- */
-typedef enum {
-    JQ_FACE_HAPPY = 0, JQ_FACE_SURPRISED, JQ_FACE_ANGRY,
-    JQ_FACE_STAR, JQ_FACE_HEART, JQ_FACE_COUNT
-} jq_face_expr_t;
-typedef struct {
-    jq_face_expr_t expr;
-    float gaze_x, gaze_y;   /* -1..1, olhos seguem o dedo */
-    bool touching;
-    int down_x, down_y;
-    uint32_t down_ms;
-    uint32_t expr_since_ms;
-    int taps_total;
-} jq_face_fidget_t;
-
 /* --- pendulo de Newton: 5 bolinhas penduradas por linhas
  * finas; as das pontas balancam e batem nas do meio com tec seco;
  * arrastar uma bolinha e soltar relanca. --- */
@@ -309,7 +291,6 @@ typedef struct {
     jq_ball_fidget_t ball;
     jq_maze_fidget_t maze;
     jq_zipper_fidget_t zipper;
-    jq_face_fidget_t face;
     jq_newton_fidget_t newton;
     jq_freebubbles_fidget_t freebubbles;
     jq_dino_fidget_t dino;
@@ -355,7 +336,6 @@ void jq_maze_reset(jq_fidgets_t *f, uint32_t seed);
 /* meia-largura angular da abertura do anel i (0 = parede fechada) */
 float jq_maze_gap_half(int ring);
 int jq_zipper_touch(jq_fidgets_t *f, jq_touch_phase_t ph, int x, int y, uint32_t now_ms);
-int jq_face_touch(jq_fidgets_t *f, jq_touch_phase_t ph, int x, int y, uint32_t now_ms);
 int jq_newton_touch(jq_fidgets_t *f, jq_touch_phase_t ph, int x, int y, uint32_t now_ms);
 /* centro logico da bolinha i (renderer/testes) */
 void jq_newton_ball_pos(const jq_fidgets_t *f, int i, float *x, float *y);

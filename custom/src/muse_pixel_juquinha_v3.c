@@ -78,7 +78,7 @@
  *   JQ_SIM_FOOD=torta|jabuticaba|bolo|melancia|sanduiche|coxinha
  * Balao de resposta (v9): legenda real do Muse vira balao de fala.
  * Fidgets v10 (27/12/2026): visual 8-bit colorido (bloco 2x2 tingido
- * por fidget), menu direto sem carinha (ultimo item VOLTAR), aba de
+ * por fidget), menu direto (ultimo item VOLTAR), aba de
  * voltar na borda, cortes corrigidos (ziper sobe, Newton limitado,
  * parede do labirinto), Apertar com o sprite do Juquinha amassando,
  * som no alto-falante via muse_voice_play_sound (placa) e vibracao
@@ -113,7 +113,7 @@
 #include <math.h>
 
 enum { PAGE_HOME = 0, PAGE_ESCUTA, PAGE_RESPONDENDO, PAGE_AGENDA,
-       PAGE_LUZES, PAGE_CLIMA, PAGE_FIDGETS, PAGE_BOLHA, PAGE_APERTAR,
+       PAGE_LUZES, PAGE_CLIMA, PAGE_BOLHA, PAGE_APERTAR,
        PAGE_SPINNER, PAGE_VIOLAO, PAGE_CATRACA, PAGE_BOLINHA, PAGE_LABIRINTO,
        PAGE_ZIPER, PAGE_MENU, PAGE_NEWTON, PAGE_BOLHAS, PAGE_DINO,
        PAGE_CUIDAR, PAGE_BRINCAR, PAGE_ESTUDAR, PAGE_COMER, PAGE_BANHO,
@@ -173,7 +173,7 @@ static const struct { int x, y, page; const char *label; } SHORTCUTS[4] = {
     { 54, 186, PAGE_AGENDA, "AGENDA" },
     { 94, 198, PAGE_LUZES, "LUZES" },
     { 138, 198, PAGE_CLIMA, "CLIMA" },
-    { 178, 186, PAGE_FIDGETS, "FIDGETS" },
+    { 178, 186, PAGE_MENU, "FIDGETS" },
 };
 /* botoes de cuidado: cada um mostra a barrinha do que ele cuida */
 static const struct { int x, y; jq_event_t ev; const char *label, *done; } CARE[6] = {
@@ -344,7 +344,6 @@ static void pick_env(void) {
     s_env = (s_hour >= 6 && s_hour < 18) ? ENV_DIA : ENV_NOITE;
 }
 static void goto_page(int page) {
-    if (page == PAGE_FIDGETS) page = PAGE_MENU; /* sem menu escondido */
     if (page == PAGE_AOD && s_page != PAGE_AOD) s_aod_start = s_t;
     if (s_page == PAGE_AOD && page != PAGE_AOD) s_home_fade_start = s_t;
     s_page = page;
@@ -354,7 +353,7 @@ static void goto_page(int page) {
                  : page == PAGE_AGENDA ? JQ_SCREEN_AGENDA
                  : page == PAGE_LUZES ? JQ_SCREEN_LIGHTS
                  : page == PAGE_CLIMA ? JQ_SCREEN_WEATHER
-                 : page == PAGE_FIDGETS ? JQ_SCREEN_NAV
+                 : page == PAGE_MENU ? JQ_SCREEN_NAV
                  : page == PAGE_AOD ? JQ_SCREEN_AOD : JQ_SCREEN_HOME);
 }
 /* Placa: NVS. Simulador: arquivo em JQ_SIM_SAVE. */
@@ -560,10 +559,6 @@ static void ensure_init(void) {
           s_fg.zipper.last_tec_ms = FG_EPOCH_MS;
           s_fg.zipper.last_dir = 1;
       }
-      if (fg && !strcmp(fg, "carinha")) { /* carinha surpresa, olhando p/ lado */
-          s_fg.face.expr = JQ_FACE_SURPRISED;
-          s_fg.face.gaze_x = 0.7f; s_fg.face.gaze_y = -0.3f;
-      }
       if (fg && !strcmp(fg, "newton")) { /* ponta levantada (reset) + tec */
           jq_newton_reset(&s_fg);
           s_fg.newton.tec_total = 12;
@@ -602,7 +597,7 @@ static void ensure_init(void) {
               : !strcmp(pg, "agenda") ? PAGE_AGENDA
               : !strcmp(pg, "luzes") ? PAGE_LUZES
               : !strcmp(pg, "clima") ? PAGE_CLIMA
-              : !strcmp(pg, "fidgets") ? PAGE_FIDGETS
+              : !strcmp(pg, "fidgets") ? PAGE_MENU
               : !strcmp(pg, "bolha") ? PAGE_BOLHA
               : !strcmp(pg, "apertar") ? PAGE_APERTAR
               : !strcmp(pg, "spinner") ? PAGE_SPINNER
@@ -612,7 +607,6 @@ static void ensure_init(void) {
               : !strcmp(pg, "labirinto") ? PAGE_LABIRINTO
               : !strcmp(pg, "ziper") ? PAGE_ZIPER
               : !strcmp(pg, "menu") ? PAGE_MENU
-              : !strcmp(pg, "carinha") ? PAGE_FIDGETS
               : !strcmp(pg, "newton") ? PAGE_NEWTON
               : !strcmp(pg, "bolhas") ? PAGE_BOLHAS
               : !strcmp(pg, "dino") ? PAGE_DINO
@@ -758,8 +752,8 @@ static void fg_personality(int ev) {
     if (ev & JQ_FG_ANGRY) jq_event(&s_jq, JQ_EV_SCOLD, 0);
 }
 static jq_swipe_back_t s_swipe; /* swipe esquerda->direita = voltar */
-/* menu de icones: grade 4x3, 12 fidgets. A pagina
- * FIDGETS e a carinha (idle); toque nela abre este menu. */
+/* menu de icones: grade 4x3, 11 fidgets + VOLTAR (v10, menu
+ * direto: o atalho da Home abre este menu). */
 static const struct { int x, y, page; } FG_MENU[12] = {
     { 56, 52, PAGE_BOLHA },
     { 96, 52, PAGE_APERTAR },
@@ -809,14 +803,6 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
     if (s_page == PAGE_APERTAR) {
         { int ev = jq_squeeze_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now);
           s_fg.pending_events |= ev; fg_personality(ev); }
-        return;
-    }
-    if (s_page == PAGE_FIDGETS) { /* carinha: segue dedo, toque troca
-                                     expressao; toque longo abre o menu */
-        static uint32_t face_down_ms;
-        s_fg.pending_events |= jq_face_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now);
-        if (phase == 0) face_down_ms = now;
-        if (phase == 2 && now - face_down_ms > 450) goto_page(PAGE_MENU);
         return;
     }
     if (s_page == PAGE_NEWTON || s_page == PAGE_BOLHAS
@@ -1062,7 +1048,7 @@ void muse_pixel_render(const muse_pose_t *p) {
             if (n > 0) juquinha_fidget_sound_pcm(snd_buf, n, 16000);
         }
     }
-    if ((s_page >= PAGE_FIDGETS && s_page <= PAGE_DINO)
+    if ((s_page >= PAGE_BOLHA && s_page <= PAGE_DINO)
         && jq_fidgets_timed_out(&s_fg, fg_now_ms()))
         goto_page(PAGE_AOD); /* 2 min sem tocar: AOD, como o resto */
     s_bob = ((int)(p->t / 0.9f) % 2) ? 1 : 0;
@@ -1518,11 +1504,6 @@ static float fg_icon(int kind, int lx, int ly, int cx, int cy) {
         a = fmaxf(a, fg_seg(lx, ly, cx - 5, cy - 9, cx - 11, cy - 5, 1.6f));
         a = fmaxf(a, fg_seg(lx, ly, cx - 2, cy - 5, cx - 2, cy - 1, 1.4f));
         a = fmaxf(a, fg_seg(lx, ly, cx + 3, cy - 5, cx + 3, cy - 1, 1.4f));
-    } else if (kind == 11) { /* carinha: olhos ovais + boquinha */
-        if (fg_ellipse_n(lx, ly, cx - 6, cy - 3, 3.4f, 5.2f) < 1.0f) a = 1;
-        if (fg_ellipse_n(lx, ly, cx + 6, cy - 3, 3.4f, 5.2f) < 1.0f) a = 1;
-        a = fmaxf(a, fg_quad(lx, ly, cx - 6, cy + 7, cx, cy + 11,
-                             cx + 6, cy + 7, 1.3f));
     } else { /* catraca: engrenagem + lingueta */
         float d = fg_dist(lx, ly, cx - 2, cy + 2);
         float ang = atan2f((float)dy - 2, (float)dx + 2);
@@ -1545,7 +1526,7 @@ static uint16_t fg_menu_pixel(int lx, int ly) {
         "BOLHA", "APERTAR", "SPINNER", "CATRACA",
         "VIOLAO", "BOLINHA", "LABIRINTO", "ZIPER",
         "NEWTON", "BOLHAS", "DINO", "VOLTAR" };
-    static const int kinds[12] = { 0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11 };
+    static const int kinds[12] = { 0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 0 }; /* VOLTAR: seta */
     uint16_t px = 0;
     for (int i = 0; i < 12; i++) {
         int cx = FG_MENU[i].x, cy = FG_MENU[i].y;
@@ -2154,73 +2135,10 @@ static uint16_t fg_zipper_pixel(int lx, int ly) {
     return px;
 }
 
-/* ================= Traco branco (27/12/2026): carinha, Newton,
+/* ================= Traco branco (27/12/2026): Newton,
  * bolhas livres, figurinha sobre o disco =================
  * Desenho em traco branco: branco puro
  * preenchido/traco fino sobre preto puro, tela toda sem moldura. */
-
-/* carinha: dois olhos ovais grandes brancos + boquinha curva,
- * centralizados ocupando boa parte da tela; olhos seguem o dedo;
- * pisca de tempos em tempos; expressoes do catalogo. */
-static uint16_t fg_face_pixel(int lx, int ly) {
-    uint16_t px = 0;
-    const jq_face_fidget_t *fc = &s_fg.face;
-    float gx = fc->gaze_x * 7.0f, gy = fc->gaze_y * 5.0f;
-    /* piscada: fecha rapidinho a cada ~3,4 s */
-    float blink = 1.0f;
-    float bt = fmodf(s_t, 3.4f);
-    if (bt < 0.16f) blink = 0.12f + 0.88f * fabsf(bt - 0.08f) / 0.08f;
-    float eye_cx[2] = { 80.0f + gx, 152.0f + gx };
-    float eye_cy = 98.0f + gy;
-    for (int e = 0; e < 2; e++) {
-        float cx = eye_cx[e];
-        if (fc->expr == JQ_FACE_STAR) {
-            /* olho de estrela: 5 pontas preenchidas */
-            float dx = (float)lx - cx, dy = (float)ly - eye_cy;
-            float d = sqrtf(dx * dx + dy * dy);
-            float ang = atan2f(dy, dx);
-            float rr = 13.0f + 11.0f * fabsf(sinf(ang * 2.5f));
-            if (d < rr) px = gray565(255);
-        } else if (fc->expr == JQ_FACE_HEART) {
-            /* olho de coracao: dois lobos + ponta embaixo */
-            int in = fg_dist(lx, ly, cx - 7, eye_cy - 5) < 8.5f
-                  || fg_dist(lx, ly, cx + 7, eye_cy - 5) < 8.5f;
-            float dx = fabsf((float)lx - cx);
-            float dy = (float)ly - (eye_cy - 2.0f);
-            if (dy > 0 && dy < 20.0f && dx < 15.0f * (1.0f - dy / 20.0f))
-                in = 1;
-            if (in) px = gray565(255);
-        } else {
-            /* olho oval grande preenchido (frame do reel) */
-            float ry = 27.0f * blink;
-            if (fc->expr == JQ_FACE_SURPRISED) ry = 30.0f * blink;
-            if (fg_ellipse_n(lx, ly, cx, eye_cy, 17.0f, ry) < 1.0f)
-                px = gray565(255);
-            if (fc->expr == JQ_FACE_ANGRY) {
-                /* sobrancelha inclinada pra dentro, traco grosso */
-                float dir = e == 0 ? 1.0f : -1.0f;
-                float a = fg_seg(lx, ly, cx - dir * 18, eye_cy - 40,
-                                 cx + dir * 14, eye_cy - 28, 3.2f);
-                if (a > 0) px = fg_ink(px, 255, a);
-            }
-        }
-    }
-    /* boca: curva pequena centralizada (frame do reel) */
-    float mx = 116.0f + gx * 0.6f, my = 152.0f + gy * 0.6f;
-    if (fc->expr == JQ_FACE_SURPRISED) {
-        float a = fg_ring(lx, ly, mx, my + 4, 11, 2.6f); /* boca "o" */
-        if (a > 0) px = fg_ink(px, 255, a);
-    } else if (fc->expr == JQ_FACE_ANGRY) {
-        float a = fg_quad(lx, ly, mx - 20, my + 12, mx, my - 2,
-                          mx + 20, my + 12, 2.6f); /* boca virada */
-        if (a > 0) px = fg_ink(px, 255, a);
-    } else {
-        float a = fg_quad(lx, ly, mx - 21, my - 4, mx, my + 13,
-                          mx + 21, my - 4, 2.8f); /* boquinha curva */
-        if (a > 0) px = fg_ink(px, 255, a);
-    }
-    return px;
-}
 
 /* pendulo de Newton: linhas finas do topo, bolinhas brancas
  * preenchidas encostadas; as das pontas balancam e batem. */
@@ -3152,7 +3070,6 @@ static uint16_t pixel_at(int lx, int ly) {
         return fg_styled(lx, ly);
     if (s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR) return game_pixel(lx, ly);
     if (care_scene_is_page(s_page)) return care_scene_pixel(lx, ly);
-    if (s_page == PAGE_FIDGETS) return fg_face_pixel(lx, ly);
     if (s_page == PAGE_MENU) { /* menu colorido, uma cor por fidget (v10) */
         static const uint8_t COR[12][3] = {
             { 120, 214, 255 }, { 255, 190, 130 }, { 255, 200, 90 }, { 160, 232, 120 },

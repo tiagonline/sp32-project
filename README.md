@@ -105,8 +105,8 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     `CAPABILITIES_REGISTRY` ligado pelo `install_v3.sh`) e vibração
     por evento (`jq_haptic.h`, motor no GPIO16 via transistor).
     Limites: som e vibração só provam na placa; no simulador a
-    vibração registra com `JQ_SIM_HAPTIC=1`. A carinha idle saiu do
-    menu (virou VOLTAR); os outros 11 fidgets seguem funcionais.
+    vibração registra com `JQ_SIM_HAPTIC=1`. São 11 fidgets +
+    VOLTAR no menu.
 
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
