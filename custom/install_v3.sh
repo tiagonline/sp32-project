@@ -113,4 +113,26 @@ if "JUQUINHA_SOUND" not in s:
     open(k, "w").write(s)
     print("patch Kconfig som ok")
 PY4
+python3 - "$ROOT" <<'PYH'
+import sys
+ui = f"{sys.argv[1]}/sdk/esp32/components/muse/muse_ui.c"
+s = open(ui).read()
+if "JUQUINHA_HUSH" not in s:
+    a = "static void update_power(float now)\n{\n"
+    assert a in s, "ancora update_power"
+    s = s.replace(a, """/* JUQUINHA_HUSH: toque na resposta = aperta e solta o falar. Interrompe, e o
+ * SDK descarta o toque curto (menos de 250 ms, HOLD_MS, nao vira fala). */
+void juquinha_hush(void)
+{
+    muse_input_press(MUSE_PRESS_PANEL);
+    muse_input_touch_talk(true);
+    muse_input_touch_talk(false);
+}
+
+""" + a, 1)
+    open(ui, "w").write(s)
+    print("patch hush muse_ui.c ok")
+else:
+    print("patch hush muse_ui.c ja aplicado")
+PYH
 echo "v3 instalado"

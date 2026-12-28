@@ -121,6 +121,16 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     no lip-sync e erro puto/confuso com selinho "!" — transição
     suave entre estados, humor do bichinho mandando fora da conversa.
 
+13. **Toque pra calar (28/12/2026, parceiro Claude)**: tocar na tela
+    durante a resposta interrompe a fala (ou o pensando), fecha o
+    balão e volta pra Home, com dica "TOQUE PRA CALAR" abaixo do
+    balão. Na placa, o `install_v3.sh` liga o hook `juquinha_hush()`
+    num aperta-e-solta do botão de falar do SDK; o toque curto
+    (<250 ms) é descartado como fala, então não abre gravação vazia.
+    Legenda atrasada da resposta calada não reabre o balão. Roteiro
+    de teste na placa em `docs/roteiro-de-teste.md`. Limite:
+    interrupção de verdade só prova com a placa pareada.
+
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
 - **Jeito fácil (firmware oficial, sem compilar)**: web flasher

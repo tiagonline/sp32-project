@@ -65,6 +65,30 @@ static inline int jq_activity_format(jq_activity_t a, float secs,
     return 1;
 }
 
+/* ---------- toque pra calar (parceiro Claude, 28/12/2026) ---------- */
+typedef enum {
+    JQ_HUSH_NONE = 0,  /* fora da tela de resposta: toque normal */
+    JQ_HUSH_CLOSE,     /* resposta ja acabou: so fecha e volta pra Home */
+    JQ_HUSH_STOP       /* falando/pensando: interrompe de verdade */
+} jq_hush_action_t;
+
+/* Toque na tela de resposta: falando ou pensando interrompe; nos
+ * outros estados (leitura do balao, erro) so fecha, sem mandar nada. */
+static inline jq_hush_action_t jq_hush_decide(int na_resposta,
+                                              jq_activity_t act) {
+    if (!na_resposta) return JQ_HUSH_NONE;
+    return (act == JQ_ACT_FALANDO || act == JQ_ACT_PENSANDO)
+         ? JQ_HUSH_STOP : JQ_HUSH_CLOSE;
+}
+
+/* Depois de calar, o balao nao reabre sozinho: a trava so solta quando
+ * um turno novo comeca (ouvindo). Legenda atrasada da resposta calada
+ * e ignorada enquanto a trava estiver de pe. */
+static inline int jq_hush_next(int hushed, jq_activity_t act) {
+    if (act == JQ_ACT_OUVINDO) return 0;
+    return hushed;
+}
+
 /* ---------- popup de dado grande ---------- */
 typedef struct {
     char label[24]; /* rotulo curto: "MONITOR S5", "HORARIO", "PRECO" */

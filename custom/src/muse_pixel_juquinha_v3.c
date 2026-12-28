@@ -148,6 +148,7 @@ static void face_update(uint32_t dt_ms);
 static jq_face_t s_face;
 static jq_caption_t s_cap;          /* resposta do Muse */
 static float s_cap_t, s_reply_until;
+static int s_hushed; /* toque calou: balao nao reabre ate o proximo turno */
 static jq_catch_t s_catch;
 static jq_quiz_t s_quiz;
 static jq_care_scene_t s_care_scene;
@@ -814,6 +815,30 @@ static const struct { int x, y, page; } FG_MENU[12] = {
     { 136, 168, PAGE_DINO },
     { 176, 168, PAGE_HOME },
 };
+
+/* Toque pra calar (parceiro Claude, 28/12/2026): na placa o
+ * install_v3 define juquinha_hush() como um aperta-e-solta do botao
+ * de falar; o SDK descarta o toque curto (<250 ms, HOLD_MS) como
+ * fala, entao nao abre gravacao vazia — so interrompe a resposta.
+ * No simulador o hook fraco nao faz nada e vale o fechamento visual. */
+__attribute__((weak)) void juquinha_hush(void) {}
+
+static int hush_reply(void) {
+    jq_activity_t act = s_last_mode == MUSE_MODE_SPEAKING ? JQ_ACT_FALANDO
+                      : s_last_mode == MUSE_MODE_THINKING ? JQ_ACT_PENSANDO
+                      : s_last_mode == MUSE_MODE_ERROR ? JQ_ACT_ERRO
+                      : s_last_mode == MUSE_MODE_LISTENING ? JQ_ACT_OUVINDO
+                      : JQ_ACT_NONE;
+    jq_hush_action_t a = jq_hush_decide(s_page == PAGE_RESPONDENDO, act);
+    if (a == JQ_HUSH_NONE) return 0;
+    if (a == JQ_HUSH_STOP) { s_hushed = 1; juquinha_hush(); }
+    s_reply_until = 0;
+    s_popup_until = -1.0f;
+    jq_caption_set(&s_cap, "");
+    goto_page(PAGE_HOME);
+    return 1;
+}
+
 void juquinha_ui_touch(int phase, int sx, int sy) {
     ensure_init();
     int lx = sx * JQ_ART_W / 466, ly = sy * JQ_ART_W / 466;
@@ -825,6 +850,8 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
         if (phase == 0) goto_page(PAGE_HOME); /* toque acorda */
         return;
     }
+    if (phase == 0 && s_page == PAGE_RESPONDENDO && hush_reply())
+        return; /* toque na resposta: cala e volta pra Home */
     if (phase == 0 && s_popup_until > s_t) {
         s_popup_until = -1.0f; /* toque dispensa o popup de dado */
         return;
@@ -1002,6 +1029,7 @@ void juquinha_ui_motion(void) {
  * nao tiver acabado de acontecer (evita disparo duplo). */
 void juquinha_ui_tap(int sx, int sy) {
     ensure_init();
+    if (hush_reply()) return; /* clique na resposta cala (sem disparo duplo) */
     if (s_t - s_last_touch_up_t < 0.6f) return;
     juquinha_ui_touch(0, sx, sy);
     juquinha_ui_touch(2, sx, sy);
@@ -1069,7 +1097,20 @@ void muse_pixel_render(const muse_pose_t *p) {
     read_clock(); read_date(); pick_env();
     s_jq.hour = s_hour;
     if (p->mode != s_last_mode) {
-        if (p->mode == MUSE_MODE_LISTENING) {
+        jq_activity_t act_new = p->mode == MUSE_MODE_LISTENING ? JQ_ACT_OUVINDO
+                              : p->mode == MUSE_MODE_THINKING ? JQ_ACT_PENSANDO
+                              : p->mode == MUSE_MODE_SPEAKING ? JQ_ACT_FALANDO
+                              : p->mode == MUSE_MODE_ERROR ? JQ_ACT_ERRO
+                              : JQ_ACT_NONE;
+        int was_hushed = s_hushed;
+        s_hushed = jq_hush_next(s_hushed, act_new);
+        if (was_hushed && s_hushed
+            && (p->mode == MUSE_MODE_SPEAKING || p->mode == MUSE_MODE_THINKING
+                || p->mode == MUSE_MODE_IDLE)) {
+            /* resposta calada: fica na Home, sem reabrir balao/popup */
+            if (s_page == PAGE_RESPONDENDO) goto_page(PAGE_HOME);
+            s_reply_until = 0;
+        } else if (p->mode == MUSE_MODE_LISTENING) {
             jq_event(&s_jq, JQ_EV_WAKE_WORD, 0); goto_page(PAGE_ESCUTA);
         } else if (p->mode == MUSE_MODE_SPEAKING) {
             jq_event(&s_jq, JQ_EV_REPLY_START, 0); goto_page(PAGE_RESPONDENDO);
@@ -1230,12 +1271,25 @@ static int clock_overlay(int lx, int ly, uint16_t *out) {
 }
 /* A placa chama isto quando a legenda do SDK muda (patch em muse_ui.c). */
 void juquinha_set_caption(const char *utf8) {
+    if (s_hushed) return; /* legenda atrasada da resposta calada */
     jq_caption_set(&s_cap, utf8 ? utf8 : "");
     s_cap_t = s_t;
     s_last_interact = s_t;
     /* dado destacado na resposta vira popup grande por 6 s */
     if (jq_popup_extract(utf8 ? utf8 : "", &s_popup))
         s_popup_until = s_t + 6.0f;
+}
+
+
+/* Dica do toque pra calar: pilula logo abaixo do balao,
+ * so enquanto fala/pensa. */
+static int hush_hint_overlay(int lx, int ly, uint16_t *out) {
+    if (s_page != PAGE_RESPONDENDO) return 0;
+    if (s_act != JQ_ACT_FALANDO && s_act != JQ_ACT_PENSANDO) return 0;
+    if (!in_rrect(lx, ly, 56, 94, 176, 113, 9)) return 0;
+    *out = text_hit("TOQUE PRA CALAR", 116, 99, 2, lx, ly)
+         ? rgb565(255, 248, 235) : rgb565(46, 34, 30);
+    return 1;
 }
 
 static int balloon_overlay(int lx, int ly, uint16_t *out) {
@@ -3366,6 +3420,7 @@ static uint16_t pixel_at(int lx, int ly) {
         && (hit = back_overlay(lx, ly, &out))) return out;
     if (clima_overlay(lx, ly, &out)) return out;
     if (agenda_overlay(lx, ly, &out)) return out;
+    { uint16_t ho; if (hush_hint_overlay(lx, ly, &ho)) return ho; }
     if ((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && balloon_overlay(lx, ly, &out))
         return out;
     if (activity_overlay(lx, ly, &out)) return out;

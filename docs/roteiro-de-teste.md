@@ -1,0 +1,21 @@
+# Roteiro de teste na placa (1.75)
+
+Um item por vez. Anote passou / falhou e guarde o log do que falhar.
+
+| # | Faça | Esperado |
+|---|------|----------|
+| 0 | Antes de tudo: `esptool.py --chip esp32s3 read_flash 0 0x1000000 fabrica.bin` | Arquivo de 16 MB guardado |
+| 1 | Compilar e gravar | Sobe na Home, sem reiniciar sozinho |
+| 2 | Parear no app Muse | Conecta, hora certa |
+| 3 | Segurar BOOT, perguntar algo curto, soltar | Escuta, pensa, resposta no balão |
+| 4 | Pedir uma resposta longa | Balão vira as páginas até o fim |
+| 5 | Tocar na tela no meio da resposta | Cala, volta pra Home, nada novo é enviado |
+| 6 | Logo depois do 5, fazer outra pergunta | Funciona normal |
+| 7 | Pergunta que demore | Cartaz de atividade com cronômetro |
+| 8 | Pergunta com data ou número | Popup de dado |
+| 9 | Na bateria, deixar parado | Descansa e apaga; toque ou BOOT acorda |
+| 10 | Cuidar: comer, banho, brincar, estudar | Animação e barrinha sobem |
+| 11 | Desligar e ligar | Barrinhas voltam |
+| 12 | Cada fidget | Toque responde, volta funciona, tem som |
+| 13 | Motor no GPIO16 (se montado) | Vibra nos fidgets |
+| 14 | Uma carga inteira de uso | Anotar quanto durou |

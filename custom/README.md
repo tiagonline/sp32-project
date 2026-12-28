@@ -702,3 +702,28 @@ Cuidar, Apertar intactos). Screenshots reais 466×466 com cartel:
 `JQ_SIM_ACTIVITY=<estado>:<segundos>` + cenário `face=` do
 simulador. Limite: na placa, a troca de cara acompanha o `mode`
 real do SDK; conversa de verdade só prova com a placa pareada.
+
+### Toque pra calar (28/12/2026, parceiro Claude)
+
+Tocar na tela de resposta falando/pensando interrompe, fecha o
+balão/popup e volta pra Home; com a resposta já acabada (leitura do
+balão) ou em erro, o toque só fecha, sem mandar nada. Dica visual
+"TOQUE PRA CALAR" em pílula abaixo do balão, só falando/pensando.
+Lógica pura `jq_hush_decide()`/`jq_hush_next()` em
+`include/jq_status.h` (teste em `tests/test_status.c`); o renderer
+amarra no toque pra baixo (`juquinha_ui_touch` fase 0) e no clique
+(`juquinha_ui_tap`), sem carinho acidental nem disparo duplo.
+
+Na placa, o `install_v3.sh` injeta `juquinha_hush()` no
+`muse_ui.c` do SDK (patch `JUQUINHA_HUSH`, idempotente): um
+aperta-e-solta do botão de falar (`muse_input_press` +
+`muse_input_touch_talk(true/false)`). O SDK descarta toque menor
+que 250 ms (`HOLD_MS` em `muse_voice.c`) como fala, então não abre
+gravação vazia. Depois de calar, legenda atrasada é ignorada e o
+balão não reabre; a trava solta no próximo turno (ouvindo).
+Descanso e bateria da v11 do parceiro não entraram de novo: já
+existiam aqui (sono de bateria/cartel). Screenshot real 466×466:
+`sim-toque-pra-calar-redonda`. Roteiro de teste na placa:
+`../docs/roteiro-de-teste.md`. Limite: interrupção real, tempo de
+reação e ausência de gravação vazia só provam na placa pareada
+(itens 5 e 6 do roteiro).

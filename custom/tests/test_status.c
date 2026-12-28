@@ -76,6 +76,16 @@ int main(void) {
     assert(cur.brow < 0.0f && cur.brow > -1.0f);
     for (int i = 0; i < 60; i++) jq_face_step(&cur, &fe, 33);
     assert(cur.brow < -0.95f && cur.curve < -0.95f);    /* chega no erro */
+    /* toque pra calar: interrompe falando/pensando, so fecha no resto */
+    assert(jq_hush_decide(1, JQ_ACT_FALANDO) == JQ_HUSH_STOP);
+    assert(jq_hush_decide(1, JQ_ACT_PENSANDO) == JQ_HUSH_STOP);
+    assert(jq_hush_decide(1, JQ_ACT_NONE) == JQ_HUSH_CLOSE);
+    assert(jq_hush_decide(1, JQ_ACT_ERRO) == JQ_HUSH_CLOSE);
+    assert(jq_hush_decide(0, JQ_ACT_FALANDO) == JQ_HUSH_NONE);
+    assert(jq_hush_next(1, JQ_ACT_FALANDO) == 1);  /* nao reabre */
+    assert(jq_hush_next(1, JQ_ACT_NONE) == 1);     /* legenda atrasada fora */
+    assert(jq_hush_next(1, JQ_ACT_OUVINDO) == 0);  /* turno novo solta */
+    assert(jq_hush_next(0, JQ_ACT_FALANDO) == 0);
     puts("test_status: OK");
     return 0;
 }
