@@ -100,6 +100,21 @@ int main(void) {
     assert(!jq_hush_hint_visible(JQ_ACT_ERRO, 0.0f));
     assert(!jq_hush_hint_visible(JQ_ACT_NONE, 0.0f));
     assert(!jq_hush_hint_visible(JQ_ACT_FALANDO, -1.0f));
+    /* bateria v11: sem leitura nao desenha; azul carregando vence o
+     * vermelho de bateria baixa; limiar em 20% */
+    assert(jq_battery_state(-1, 0) == JQ_BATT_NONE);
+    assert(jq_battery_state(-1, 1) == JQ_BATT_NONE);
+    assert(jq_battery_state(0, 0) == JQ_BATT_LOW);
+    assert(jq_battery_state(20, 0) == JQ_BATT_LOW);
+    assert(jq_battery_state(21, 0) == JQ_BATT_OK);
+    assert(jq_battery_state(100, 0) == JQ_BATT_OK);
+    assert(jq_battery_state(10, 1) == JQ_BATT_CHARGING);
+    assert(jq_battery_state(90, 1) == JQ_BATT_CHARGING);
+    assert(jq_battery_fill_px(-1, 18) == 0);
+    assert(jq_battery_fill_px(0, 18) == 0);
+    assert(jq_battery_fill_px(50, 18) == 9);
+    assert(jq_battery_fill_px(100, 18) == 18);
+    assert(jq_battery_fill_px(140, 18) == 18);
     puts("test_status: OK");
     return 0;
 }

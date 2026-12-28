@@ -133,6 +133,16 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     de teste na placa em `docs/roteiro-de-teste.md`. Limite:
     interrupção de verdade só prova com a placa pareada.
 
+14. **Ícone de bateria na Home e no AOD (28/12/2026, v11 do
+    parceiro Claude)**: pilha 8-bit sob o relógio da Home e
+    esmaecida no AOD manual — verde normal, vermelha com 20% ou
+    menos, azul carregando; sem leitura do SDK, não desenha (não
+    inventa número). A tela de sono já mostrava ícone + percentual
+    e ganhou a mesma semântica de cor. O descanso e o toque pra
+    calar da v11 não foram duplicados: já existiam aqui (sono de
+    bateria e item 13). Lógica pura `jq_battery_state()` em
+    `jq_status.h`, com testes.
+
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
 - **Jeito fácil (firmware oficial, sem compilar)**: web flasher

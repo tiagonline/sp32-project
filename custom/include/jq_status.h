@@ -245,3 +245,24 @@ static inline jq_sleep_action_t jq_sleep_decide(float idle_s, int busy,
              ? JQ_SLEEP_POWEROFF : JQ_SLEEP_NONE;
     return idle_s >= JQ_SLEEP_AFTER_S ? JQ_SLEEP_ENTER : JQ_SLEEP_NONE;
 }
+
+/* ---------- indicador de bateria (parceiro Claude, v11) ---------- */
+typedef enum {
+    JQ_BATT_NONE = 0,   /* sem leitura: nao desenha, nao inventa */
+    JQ_BATT_LOW,        /* <= 20%: vermelho */
+    JQ_BATT_OK,         /* verde */
+    JQ_BATT_CHARGING    /* carregando: azul, mesmo se baixo */
+} jq_battery_state_t;
+
+static inline jq_battery_state_t jq_battery_state(int pct, int charging) {
+    if (pct < 0) return JQ_BATT_NONE;
+    if (charging) return JQ_BATT_CHARGING;
+    return pct <= 20 ? JQ_BATT_LOW : JQ_BATT_OK;
+}
+
+/* Preenchimento do icone em pixels de uma faixa de `w` px. */
+static inline int jq_battery_fill_px(int pct, int w) {
+    if (pct < 0 || w <= 0) return 0;
+    if (pct > 100) pct = 100;
+    return w * pct / 100;
+}

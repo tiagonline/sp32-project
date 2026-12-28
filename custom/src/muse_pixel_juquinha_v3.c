@@ -1288,6 +1288,25 @@ static int clock_overlay(int lx, int ly, uint16_t *out) {
                                              : rgb565(46, 34, 30);
     return 1;
 }
+/* Pilha 8-bit 22x10 centrada em (cx, y) — v11 do parceiro Claude,
+ * adaptada ao s_battery_pct que ja lemos do SDK (sem hook novo).
+ * Verde normal, vermelho <= 20%, azul carregando; sem leitura, nada. */
+static int battery_overlay(int lx, int ly, int cx, int y, uint16_t *out) {
+    jq_battery_state_t st = jq_battery_state(s_battery_pct, s_charging);
+    if (st == JQ_BATT_NONE) return 0;
+    int x = lx - (cx - 11), dy = ly - y;
+    if (x < 0 || x > 23 || dy < 0 || dy > 9) return 0;
+    if (x > 21 && (dy < 3 || dy > 6)) return 0;
+    int borda = x == 0 || x >= 21 || dy == 0 || dy == 9;
+    int cheio = x >= 2 && x < 2 + jq_battery_fill_px(s_battery_pct, 18)
+             && dy >= 2 && dy <= 7;
+    *out = borda ? rgb565(255, 248, 235)
+         : cheio ? (st == JQ_BATT_CHARGING ? rgb565(120, 200, 255)
+                    : st == JQ_BATT_LOW ? rgb565(236, 76, 70)
+                                        : rgb565(96, 200, 96))
+                 : rgb565(40, 28, 30);
+    return 1;
+}
 /* A placa chama isto quando a legenda do SDK muda (patch em muse_ui.c). */
 void juquinha_set_caption(const char *utf8) {
     if (s_hushed) return; /* legenda atrasada da resposta calada */
@@ -1431,7 +1450,10 @@ static uint16_t sono_pixel(int lx, int ly) {
     if (s_battery_pct >= 0) {
         int pct = s_battery_pct > 100 ? 100 : s_battery_pct;
         int bx0 = cx - 44, bx1 = cx + 6, by0 = 162 + dy / 2, by1 = by0 + 16;
-        uint16_t verde = pct <= 15 ? rgb565(255, 92, 92) : rgb565(90, 220, 130);
+        jq_battery_state_t bst = jq_battery_state(pct, s_charging);
+        uint16_t verde = bst == JQ_BATT_CHARGING ? rgb565(120, 200, 255)
+                       : bst == JQ_BATT_LOW ? rgb565(255, 92, 92)
+                                            : rgb565(90, 220, 130);
         if (lx >= bx1 + 1 && lx <= bx1 + 4 && ly >= by0 + 5 && ly <= by0 + 11)
             return verde; /* terminalzinho */
         if (in_rrect(lx, ly, bx0, by0, bx1, by1, 4)) {
@@ -1666,6 +1688,9 @@ static uint16_t aod_pixel(int lx, int ly) {
     buf[3] = '0' + s_min / 10; buf[4] = '0' + s_min % 10; buf[5] = 0;
     if (text_hit(buf, cx, 34 + dy / 2, 4, lx, ly))
         return dim565(rgb565(255, 176, 84), 30 + (int)(70 * ease));
+    { uint16_t b;
+      if (battery_overlay(lx, ly, cx, 192 + dy / 2, &b))
+          return dim565(b, 45); }
     if (text_hit("JUQUINHA", cx, 206 + dy / 2, 2, lx, ly))
         return dim565(rgb565(200, 150, 100), dim);
     /* recorte da cabeca do sprite (x 26..114, y 2..94 de 140) */
@@ -3425,6 +3450,8 @@ static uint16_t pixel_at(int lx, int ly) {
         if (hit == 1) return out;
         return blend565(bg_pal()[bg_pix()[ly * JQ_ART_W + lx]], out, 55);
     }
+    if (s_page == PAGE_HOME && battery_overlay(lx, ly, 116, 31, &out))
+        return out;
     if (s_page == PAGE_CUIDAR && care_overlay(lx, ly, &out)) return out;
     if (s_page == PAGE_HOME && in_circle(lx, ly, CARE_BTN_X, CARE_BTN_Y + 0, 14)) {
         int dx = lx - CARE_BTN_X, dy = ly - CARE_BTN_Y + 1;

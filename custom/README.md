@@ -724,11 +724,33 @@ aperta-e-solta do botão de falar (`muse_input_press` +
 que 250 ms (`HOLD_MS` em `muse_voice.c`) como fala, então não abre
 gravação vazia. Depois de calar, legenda atrasada é ignorada e o
 balão não reabre; a trava solta no próximo turno (ouvindo).
-Descanso e bateria da v11 do parceiro não entraram de novo: já
-existiam aqui (sono de bateria/cartel). Screenshots reais 466×466:
+Descanso da v11 do parceiro não entrou de novo: já existia aqui
+(sono de bateria, melhor que o AOD dele). Screenshots reais 466×466:
 `sim-toque-pra-calar-redonda`, `sim-dica-calar-visivel-redonda`
 (falando a 1 s, dica presente) e `sim-dica-calar-sumiu-redonda`
 (mesma fala a 8 s, sem dica). Roteiro de teste na placa:
 `../docs/roteiro-de-teste.md`. Limite: interrupção real, tempo de
 reação e ausência de gravação vazia só provam na placa pareada
 (itens 5 e 6 do roteiro).
+
+### Ícone de bateria na Home e no AOD (28/12/2026, v11 do parceiro)
+
+Avaliação da v11 completa (9 patches; 1–8 já integrados): o patch 9
+trazia descanso após 30 s (nosso sono de bateria já cobre, com
+relógio grande, percentual e corte aos 150 s — descartado), toque
+no balão pra interromper (nosso toque pra calar já cobre e é mais
+forte: toque pra baixo, trava de legenda, dica com prazo —
+descartado) e bateria na tela. Deste último entrou o que faltava:
+pilha 8-bit 22×10 sob o relógio da Home e esmaecida (45%) no AOD
+manual acima do nome, adaptada ao `s_battery_pct`/`s_charging` que
+já lemos de `muse_state_power()` — sem o hook `juquinha_set_power`
+nem o `sleep_s=150` do patch original (nosso corte já é 150 s).
+Cor: verde normal, vermelho ≤20%, azul carregando; sem leitura
+(-1), não desenha. A tela de sono unificou a mesma semântica
+(antes vermelho só ≤15% e sem azul). Lógica pura
+`jq_battery_state()`/`jq_battery_fill_px()` em `include/jq_status.h`
++ asserts em `tests/test_status.c`. Screenshots reais 466×466:
+`sim-home-bateria-redonda` (82%, verde), `sim-home-bateria-baixa-redonda`
+(15%, vermelho) e `sim-aod-bateria-redonda`. Limite: percentual e
+carregamento reais só provam na placa; no simulador,
+`JQ_SIM_BATTERY=<pct>`.
