@@ -155,6 +155,31 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     baked e com máscara do céu (`jq_sky_mask`), pra o astro passar
     atrás da serra. Screenshots `custom/sim-ceu-{05,06,12,18,20}h-redonda.png`.
 
+16. **Tela de carregamento (28/12/2026, desenho do Ti)**: plugou o
+    cabo, cai numa tela preta AMOLED com aro grosso preenchido em
+    volta da tela, pontas arredondadas e cor viajando ao longo da
+    barra — vermelho no começo, laranja, amarelo e ponta verde no
+    cheio — com o percentual pequeno embutido na linha do aro no
+    topo, sem texto nem relógio. O Juca fica mais ativo conforme
+    carrega: sonolento de olhos fechados com pouca carga, acordando
+    no meio, acordado aos 70% e olho esbugalhado ativão a 100%
+    (orelha acompanha: caída → neutra → em pé), com movimento leve
+    contínuo (respiração/balanço + deslocamento anti burn-in do
+    AOD, ritmo e amplitude crescendo com a carga) pra não marcar a
+    tela. Não interrompe conversa, fidget, jogo nem cena de
+    cuidado — espera voltar pra uma tela calma; toque volta pra
+    Home e não reentra até desplugar/replugar; desplugou sai;
+    a 100% no cabo fica até toque/desplugar. Sem leitura de
+    percentual, só o trilho apagado e a cara sonolenta, sem número
+    inventado. Lógica pura em `jq_status.h`
+    (`jq_charge_frac/color/decide`) e `jq_face.h`
+    (`jq_face_for_charge`), asserts em `test_status.c` (12 suítes
+    verdes). Screenshots `custom/sim-carregando-{15,70,100}-redonda.png`
+    (`JQ_SIM_PAGE=carregando JQ_SIM_BATTERY=<pct>`); a entrada pelo
+    cenário do simulador (`battery=70 usb=true charging=true`)
+    também foi provada. Limite: detecção real do cabo, toque e
+    percentual só provam na placa pareada.
+
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
 - **Jeito fácil (firmware oficial, sem compilar)**: web flasher

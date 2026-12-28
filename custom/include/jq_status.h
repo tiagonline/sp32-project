@@ -266,3 +266,61 @@ static inline int jq_battery_fill_px(int pct, int w) {
     if (pct > 100) pct = 100;
     return w * pct / 100;
 }
+
+/* ---------- tela de carregamento (28/12/2026, desenho do Ti) ----------
+ * Aro grosso preenchido em volta da tela, pontas arredondadas,
+ * percentual pequeno embutido na linha do aro no topo, sem texto.
+ * A cor viaja AO LONGO da barra conforme a carga: nasce vermelha
+ * no 0%, passa laranja e amarelo, e a ponta chega verde no cheio
+ * (mockups mockup-carregamento-barra-{15,40,70,100}). */
+
+/* Fracao da volta preenchida; -1 = sem leitura, nao inventa. */
+static inline float jq_charge_frac(int pct) {
+    if (pct < 0) return -1.0f;
+    if (pct > 100) pct = 100;
+    return pct / 100.0f;
+}
+
+/* Cor 0xRRGGBB no ponto u (0..1) da volta, interpolada entre
+ * ancoras — sem troca seca entre vermelho/laranja/amarelo/verde. */
+static inline unsigned jq_charge_color(float u) {
+    static const struct { float u; int r, g, b; } A[] = {
+        { 0.00f, 255,  62,  45 },  /* vermelho */
+        { 0.25f, 255,  92,  28 },  /* laranja avermelhado */
+        { 0.50f, 255, 161,   0 },  /* laranja */
+        { 0.70f, 255, 201,   0 },  /* amarelo */
+        { 0.85f, 150, 216,  52 },  /* amarelo esverdeado */
+        { 1.00f,  52, 226, 110 },  /* verde cheio */
+    };
+    if (u <= 0.0f) u = 0.0f;
+    if (u >= 1.0f) u = 1.0f;
+    int i = 0;
+    while (i < 4 && u > A[i + 1].u) i++;
+    float k = (u - A[i].u) / (A[i + 1].u - A[i].u);
+    int r = A[i].r + (int)((A[i + 1].r - A[i].r) * k
+                           + (A[i + 1].r >= A[i].r ? 0.5f : -0.5f));
+    int g = A[i].g + (int)((A[i + 1].g - A[i].g) * k
+                           + (A[i + 1].g >= A[i].g ? 0.5f : -0.5f));
+    int b = A[i].b + (int)((A[i + 1].b - A[i].b) * k
+                           + (A[i + 1].b >= A[i].b ? 0.5f : -0.5f));
+    return ((unsigned)r << 16) | ((unsigned)g << 8) | (unsigned)b;
+}
+
+typedef enum {
+    JQ_CHARGE_NONE = 0, JQ_CHARGE_ENTER, JQ_CHARGE_EXIT
+} jq_charge_action_t;
+
+/* Plugou/carregando -> entra, sem interromper conversa, fidget,
+ * jogo ou cena (busy/nao elegivel: espera voltar pra uma tela
+ * calma). Toque dispensa (dismissed) e nao reentra sozinha ate
+ * desplugar e replugar. Desplugou -> sai pra Home. Aos 100% o
+ * carregador pode parar de reportar "charging" com o cabo ainda
+ * plugado: plugged (USB) segura a tela ate toque/desplugar. */
+static inline jq_charge_action_t jq_charge_decide(int active, int plugged,
+                                                  int on_page, int dismissed,
+                                                  int eligible, int busy) {
+    if (!plugged) return on_page ? JQ_CHARGE_EXIT : JQ_CHARGE_NONE;
+    if (on_page || dismissed || busy || !eligible || !active)
+        return JQ_CHARGE_NONE;
+    return JQ_CHARGE_ENTER;
+}

@@ -97,6 +97,19 @@
  * no lip-sync, erro puto/confuso com selinho "!". So os estados que o
  * SDK expoe; transicao suave pelo jq_face_step. Humor do bichinho
  * continua mandando fora da conversa.
+ * Tela de carregamento (28/12/2026, desenho aprovado pelo Ti): preto
+ * puro, aro grosso preenchido em volta da tela com pontas
+ * arredondadas e cor viajando vermelho->laranja->amarelo->verde ao
+ * longo da barra, percentual pequeno embutido na linha do aro no
+ * topo, sem texto nem relogio. O Juca fica mais ativo conforme
+ * carrega (sonolento -> acordado -> olho esbugalhado a 100%) com
+ * movimento leve continuo (respiracao/balanco + deslocamento anti
+ * burn-in do AOD) pra nao marcar o AMOLED. Plugou entra (sem
+ * interromper conversa/fidget/jogo/cena: espera tela calma), toque
+ * volta pra Home e nao reentra ate desplugar/replugar, desplugou
+ * sai; a 100% no cabo fica ate toque/desplugar.
+ *   JQ_SIM_PAGE=carregando JQ_SIM_BATTERY=70 (carregando forcado)
+ *   JQ_SIM_CHARGING=1 (forca carregando em qualquer tela)
  */
 #define _POSIX_C_SOURCE 200809L
 #include "muse_pixel.h"
@@ -134,7 +147,8 @@ enum { PAGE_HOME = 0, PAGE_ESCUTA, PAGE_RESPONDENDO, PAGE_AGENDA,
        PAGE_SPINNER, PAGE_VIOLAO, PAGE_CATRACA, PAGE_BOLINHA, PAGE_LABIRINTO,
        PAGE_ZIPER, PAGE_MENU, PAGE_NEWTON, PAGE_BOLHAS, PAGE_DINO,
        PAGE_CUIDAR, PAGE_BRINCAR, PAGE_ESTUDAR, PAGE_COMER, PAGE_BANHO,
-       PAGE_SAUDE, PAGE_DORMIR, PAGE_SONO, PAGE_AOD, PAGE_COUNT };
+       PAGE_SAUDE, PAGE_DORMIR, PAGE_SONO, PAGE_AOD, PAGE_CARREGANDO,
+       PAGE_COUNT };
 enum { ENV_DIA = 0, ENV_NOITE, ENV_CHUVA };
 enum { D_NEUTRO, D_FELIZ, D_PISCANDO, D_OUVINDO, D_FALA0, D_FALA1, D_FALA2,
        D_FALA3, D_PUTO, D_SARCASTICO, D_CHORO, D_SONO, D_FOME, D_COUNT };
@@ -186,6 +200,9 @@ static float s_popup_until = -1.0f;   /* <0 = sem popup */
 static float s_last_interact;         /* ultimo toque/conversa (sono) */
 static int s_battery_pct = -1;        /* -1 = sem dado, nao inventa */
 static int s_charging, s_on_battery, s_poweroff_sent;
+static int s_usb, s_charge_done;      /* cabo plugado / carga terminou */
+static int s_charge_dismissed;        /* toque dispensou: so replugar volta */
+static int s_charge_forced;           /* JQ_SIM_PAGE=carregando/CHARGING */
 
 static const struct { int x, y, scale_pct; } PLACE[PAGE_COUNT] = {
     { 56, 76, 86 }, { 36, 76, 88 }, { 20, 78, 92 }, { 82, 160, 50 },
@@ -385,7 +402,8 @@ static void goto_page(int page) {
                  : page == PAGE_LUZES ? JQ_SCREEN_LIGHTS
                  : page == PAGE_CLIMA ? JQ_SCREEN_WEATHER
                  : page == PAGE_MENU ? JQ_SCREEN_NAV
-                 : page == PAGE_AOD || page == PAGE_SONO ? JQ_SCREEN_AOD
+                 : page == PAGE_AOD || page == PAGE_SONO
+                   || page == PAGE_CARREGANDO ? JQ_SCREEN_AOD
                  : JQ_SCREEN_HOME);
 }
 /* Placa: NVS. Simulador: arquivo em JQ_SIM_SAVE. */
@@ -642,6 +660,9 @@ static void ensure_init(void) {
       }
       const char *bat = getenv("JQ_SIM_BATTERY");
       if (bat) s_battery_pct = atoi(bat);
+      if (getenv("JQ_SIM_CHARGING")) {
+          s_charging = 1; s_usb = 1; s_charge_forced = 1;
+      }
     }
     const char *pg = getenv("JQ_SIM_PAGE");
     if (pg) {
@@ -671,7 +692,11 @@ static void ensure_init(void) {
               : !strcmp(pg, "saude") ? PAGE_SAUDE
               : !strcmp(pg, "dormir") ? PAGE_DORMIR
               : !strcmp(pg, "sono") ? PAGE_SONO
+              : !strcmp(pg, "carregando") ? PAGE_CARREGANDO
               : !strcmp(pg, "aod") ? PAGE_AOD : PAGE_HOME;
+        if (p == PAGE_CARREGANDO) { /* screenshot: carregando forcado */
+            s_charging = 1; s_usb = 1; s_charge_forced = 1;
+        }
         if (p == PAGE_BRINCAR) jq_catch_start(&s_catch, 7);
         if (p == PAGE_ESTUDAR) jq_quiz_start(&s_quiz, 7);
         if (care_scene_is_page(p)) { /* momento bonito p/ screenshot */
@@ -855,6 +880,13 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
     if (phase == 2) s_last_touch_up_t = s_t;
     if (s_page == PAGE_SONO) {
         if (phase == 0) goto_page(PAGE_HOME); /* toque acorda */
+        return;
+    }
+    if (s_page == PAGE_CARREGANDO) {
+        if (phase == 0) { /* toque dispensa: so replugar traz de volta */
+            s_charge_dismissed = 1;
+            goto_page(PAGE_HOME);
+        }
         return;
     }
     if (phase == 0 && s_page == PAGE_RESPONDENDO && hush_reply())
@@ -1063,6 +1095,8 @@ static void face_update(uint32_t dt_ms) {
     int conversa = (s_page == PAGE_ESCUTA || s_page == PAGE_RESPONDENDO)
                 && s_act != JQ_ACT_NONE;
     if (conversa) to = jq_face_for_activity(s_act);
+    if (s_page == PAGE_CARREGANDO) /* mais ativo conforme carrega */
+        to = jq_face_for_charge(s_battery_pct);
     if (s_dog >= D_FALA0 && s_dog <= D_FALA3) {
         static const float OPEN[4] = { 0.0f, 0.4f, 1.0f, 0.6f };
         to.mouth = OPEN[s_dog - D_FALA0];
@@ -1194,13 +1228,35 @@ void muse_pixel_render(const muse_pose_t *p) {
         s_hush_turn_active = 0;
     }
     /* bateria real do SDK (placa); JQ_SIM_BATTERY manda no simulador */
-    if (!getenv("JQ_SIM_BATTERY")) {
+    if (!getenv("JQ_SIM_BATTERY") && !s_charge_forced) {
         muse_power_t pw = muse_state_power();
         s_battery_pct = pw.battery_pct;
         s_charging = pw.charging;
+        s_usb = pw.usb;
+        s_charge_done = pw.charge_done;
         s_on_battery = muse_state_on_battery_real();
-    } else {
+    } else if (!s_charge_forced) {
         s_on_battery = 1;
+    }
+    /* tela de carregamento: plugou entra sem interromper conversa/
+     * fidget/jogo/cena (espera tela calma), toque dispensa ate
+     * replugar, desplugou sai, 100% no cabo fica (jq_charge_decide) */
+    {
+        int conversa_c = p->mode == MUSE_MODE_LISTENING
+                      || p->mode == MUSE_MODE_THINKING
+                      || p->mode == MUSE_MODE_SPEAKING;
+        int plugged = s_charging || s_usb;
+        if (!plugged) s_charge_dismissed = 0;
+        int calma = s_page == PAGE_HOME || s_page == PAGE_AGENDA
+                 || s_page == PAGE_LUZES || s_page == PAGE_CLIMA
+                 || s_page == PAGE_CUIDAR || s_page == PAGE_MENU
+                 || s_page == PAGE_SONO || s_page == PAGE_AOD;
+        jq_charge_action_t ca = jq_charge_decide(
+            s_charging || s_charge_done, plugged,
+            s_page == PAGE_CARREGANDO, s_charge_dismissed, calma,
+            conversa_c || s_popup_until > s_t);
+        if (ca == JQ_CHARGE_ENTER) goto_page(PAGE_CARREGANDO);
+        else if (ca == JQ_CHARGE_EXIT) goto_page(PAGE_HOME);
     }
     /* sono economico: 30 s sem interacao fora de conversa/fidget/jogo/
      * cena de cuidado; na bateria, corte de energia aos 150 s (placa).
@@ -1228,7 +1284,11 @@ void muse_pixel_render(const muse_pose_t *p) {
         if (s_page != PAGE_SONO) s_poweroff_sent = 0;
     }
     s_bob = ((int)(p->t / 0.9f) % 2) ? 1 : 0;
-    if (s_page == PAGE_SONO) {
+    if (s_page == PAGE_CARREGANDO) {
+        /* orelha acompanha a energia: caida -> neutra -> em pe */
+        s_dog = s_battery_pct < 40 ? D_SONO
+              : s_battery_pct < 85 ? D_NEUTRO : D_OUVINDO;
+    } else if (s_page == PAGE_SONO) {
         s_dog = D_SONO;
     } else if (s_page == PAGE_AOD) {
         s_dog = (s_hour >= 22 || s_hour < 6 || s_jq.emotion == JQ_EMO_SLEEPY)
@@ -1472,6 +1532,122 @@ static uint16_t sono_pixel(int lx, int ly) {
     if (text_hit("TOQUE PRA ACORDAR", cx, 192 + dy / 2, 2, lx, ly))
         return rgb565(170, 160, 150);
     return 0; /* preto AMOLED */
+}
+
+/* Tela de carregamento (desenho aprovado pelo Ti, 28/12/2026):
+ * preto puro, aro grosso preenchido com pontas arredondadas e cor
+ * viajando ao longo da barra (jq_charge_color), percentual pequeno
+ * embutido na linha do aro no topo interrompendo a barra, Juquinha
+ * grandao ficando mais ativo conforme carrega (jq_face_for_charge)
+ * e raiozinho discreto. Movimento leve continuo — respiracao,
+ * balanco e o deslocamento anti burn-in do AOD — pra nao marcar o
+ * AMOLED; a amplitude/ritmo crescem com a carga (sonolento quase
+ * parado, cheio ativao). Sem leitura de percentual: so o trilho
+ * apagado e a cara sonolenta, sem numero inventado. */
+static int bolt_hit(float x, float y) {
+    /* poligono do raio, coordenadas locais 0..34 x 0..66 */
+    static const float P[6][2] = {
+        { 20, 0 }, { 2, 38 }, { 14, 38 }, { 8, 66 }, { 34, 26 }, { 20, 26 }
+    };
+    int inside = 0;
+    for (int i = 0, j = 5; i < 6; j = i++) {
+        if ((P[i][1] > y) != (P[j][1] > y)
+            && x < (P[j][0] - P[i][0]) * (y - P[i][1])
+                       / (P[j][1] - P[i][1]) + P[i][0])
+            inside = !inside;
+    }
+    return inside;
+}
+static uint16_t carregando_pixel(int lx, int ly) {
+    int odx, ody;
+    jq_aod_offset((uint32_t)(s_t * 1000.0f), &odx, &ody);
+    float frac = jq_charge_frac(s_battery_pct); /* -1 sem leitura */
+    float energy = frac < 0 ? 0.0f : frac;
+    uint16_t px = 0; /* preto AMOLED */
+    /* --- aro: trilho apagado + barra preenchida, borda suave --- */
+    {
+        float cx = 116.0f + odx * 0.5f, cy = 116.0f + ody * 0.5f;
+        float dx = lx - cx, dy = ly - cy;
+        float r = sqrtf(dx * dx + dy * dy);
+        const float R = 102.0f, HALF = 4.2f, GAP = 26.0f;
+        float ang = atan2f(dx, -dy) * 57.29578f; /* 0 topo, horario */
+        if (ang < 0) ang += 360.0f;
+        float u = (ang - GAP * 0.5f) / (360.0f - GAP);
+        /* pontos das pontas arredondadas (inicio, fim da barra, fim
+         * do trilho) em coordenadas da tela */
+        float cap[3][2];
+        float capu[3] = { 0.0f, frac < 0 ? 0.0f : frac, 1.0f };
+        for (int i = 0; i < 3; i++) {
+            float a = (GAP * 0.5f + capu[i] * (360.0f - GAP)) / 57.29578f;
+            cap[i][0] = cx + R * sinf(a);
+            cap[i][1] = cy - R * cosf(a);
+        }
+        /* distancia ate o arco preenchido / ate o trilho */
+        float d_fill = 1.0e9f, d_track = 1.0e9f;
+        if (frac >= 0 && u >= 0.0f && u <= frac) d_fill = fabsf(r - R);
+        if (u >= (frac < 0 ? 0.0f : frac) && u <= 1.0f)
+            d_track = fabsf(r - R);
+        for (int i = 0; i < 3; i++) {
+            float ex = lx - cap[i][0], ey = ly - cap[i][1];
+            float d = sqrtf(ex * ex + ey * ey);
+            if (i < 2 && frac >= 0 && d < d_fill) d_fill = d;
+            if (i > 0 && d < d_track) d_track = d;
+        }
+        float a_track = HALF + 0.6f - d_track;
+        if (a_track > 0) {
+            if (a_track > 1) a_track = 1;
+            px = blend565(px, rgb565(52, 64, 78), (int)(a_track * 100));
+        }
+        float a_fill = HALF + 0.6f - d_fill;
+        if (frac >= 0 && a_fill > 0) {
+            if (a_fill > 1) a_fill = 1;
+            float cu = u < 0 ? 0.0f : u > frac ? frac : u;
+            unsigned c = jq_charge_color(cu);
+            px = blend565(px, rgb565((int)(c >> 16) & 255,
+                                     (int)(c >> 8) & 255, (int)c & 255),
+                          (int)(a_fill * 100));
+        }
+    }
+    /* --- Juquinha grandao, respirando/balancando --- */
+    float ritmo = 1.2f + 2.2f * energy;
+    float bob = sinf(s_t * ritmo) * (1.0f + 2.0f * energy);
+    float sway = sinf(s_t * 0.7f) * (1.0f + 1.5f * energy);
+    int face_w = 148 + (int)(sinf(s_t * ritmo) * (1.0f + 2.0f * energy));
+    int face_h = face_w * 80 / 112; /* recorte sem a fileira solta do sprite */
+    int fx = 116 + odx + (int)sway, fy = 118 + ody + (int)bob;
+    int x0 = fx - face_w / 2, y0 = fy - face_h / 2;
+    if (lx >= x0 && lx < x0 + face_w && ly >= y0 && ly < y0 + face_h) {
+        int sx = 14 + (lx - x0) * 112 / face_w;
+        int sy = 4 + (ly - y0) * 80 / face_h;
+        uint8_t idx = DOG_PIX[s_dog][sy * JQ_DOG_W + sx];
+        uint16_t fc;
+        if (idx) px = DOG_PAL[s_dog][idx];
+        if (face_overlay(sx, sy, &fc)) px = fc;
+    }
+    /* --- raiozinho ao lado da cabeca, pulsando de leve --- */
+    {
+        float bx = lx - (fx + 52.0f), by = ly - (fy - 38.0f);
+        if (bolt_hit(bx, by)) {
+            int pulso = 92 + (int)(8 * sinf(s_t * (2.0f + 3.0f * energy)));
+            int borda = !bolt_hit(bx - 1, by) || !bolt_hit(bx + 1, by)
+                     || !bolt_hit(bx, by - 1) || !bolt_hit(bx, by + 1);
+            return dim565(borda ? rgb565(255, 244, 190)
+                                : rgb565(255, 200, 40), pulso);
+        }
+    }
+    /* --- percentual pequeno embutido na linha do aro --- */
+    if (s_battery_pct >= 0) {
+        char buf[8];
+        snprintf(buf, sizeof buf, "%d%%",
+                 s_battery_pct > 100 ? 100 : s_battery_pct);
+        int w = (int)strlen(buf) * 8 - 2;
+        int tx = 116 + odx, ty = 10 + ody;
+        if (lx >= tx - w / 2 - 5 && lx <= tx + w / 2 + 5
+            && ly >= ty - 3 && ly <= ty + 13)
+            return text_hit(buf, tx, ty, 2, lx, ly)
+                 ? rgb565(255, 255, 255) : 0; /* interrompe a barra */
+    }
+    return px;
 }
 
 /* icone vaga-lume: brilho pulsante + icone + rotulo */
@@ -3468,6 +3644,7 @@ static uint16_t pixel_at(int lx, int ly) {
     if (lx < 0 || lx >= JQ_ART_W || ly < 0 || ly >= JQ_ART_W) return 0;
     if (s_page == PAGE_AOD) return aod_pixel(lx, ly);
     if (s_page == PAGE_SONO) return sono_pixel(lx, ly);
+    if (s_page == PAGE_CARREGANDO) return carregando_pixel(lx, ly);
     { uint16_t po; if (popup_overlay(lx, ly, &po)) return po; }
     if (s_page >= PAGE_BOLHA && s_page <= PAGE_DINO && s_page != PAGE_MENU)
         return fg_styled(lx, ly);

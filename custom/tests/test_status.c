@@ -115,6 +115,52 @@ int main(void) {
     assert(jq_battery_fill_px(50, 18) == 9);
     assert(jq_battery_fill_px(100, 18) == 18);
     assert(jq_battery_fill_px(140, 18) == 18);
+    /* tela de carregamento: fracao, cor viajando e entrada/saida */
+    assert(jq_charge_frac(-1) == -1.0f);          /* sem leitura */
+    assert(jq_charge_frac(0) == 0.0f);
+    assert(jq_charge_frac(70) > 0.69f && jq_charge_frac(70) < 0.71f);
+    assert(jq_charge_frac(140) == 1.0f);
+    /* ancoras: vermelho -> laranja -> amarelo -> verde */
+    assert(jq_charge_color(0.0f) == 0xFF3E2Du);
+    assert(jq_charge_color(0.5f) == 0xFFA100u);
+    assert(jq_charge_color(0.7f) == 0xFFC900u);
+    assert(jq_charge_color(1.0f) == 0x34E26Eu);
+    assert(jq_charge_color(-1.0f) == jq_charge_color(0.0f)); /* clamp */
+    assert(jq_charge_color(2.0f) == jq_charge_color(1.0f));
+    /* meio do caminho mistura, sem troca seca: verde sobe aos poucos */
+    {
+        unsigned c15 = jq_charge_color(0.15f), c40 = jq_charge_color(0.40f);
+        unsigned c85 = jq_charge_color(0.85f);
+        assert(((c15 >> 8) & 255) > 62 && ((c15 >> 8) & 255) < 92);
+        assert(((c40 >> 8) & 255) > 92 && ((c40 >> 8) & 255) < 161);
+        assert((c85 >> 16) < 255 && ((c85 >> 8) & 255) > 201); /* esverdeando */
+    }
+    /* plugou entra; ocupado/inelegivel espera; dispensada nao volta;
+     * desplugou sai; 100% no cabo (sem charging) fica */
+    assert(jq_charge_decide(1, 1, 0, 0, 1, 0) == JQ_CHARGE_ENTER);
+    assert(jq_charge_decide(1, 1, 0, 0, 1, 1) == JQ_CHARGE_NONE);
+    assert(jq_charge_decide(1, 1, 0, 0, 0, 0) == JQ_CHARGE_NONE);
+    assert(jq_charge_decide(1, 1, 0, 1, 1, 0) == JQ_CHARGE_NONE);
+    assert(jq_charge_decide(1, 1, 1, 0, 1, 0) == JQ_CHARGE_NONE);
+    assert(jq_charge_decide(0, 1, 1, 0, 1, 0) == JQ_CHARGE_NONE); /* cheio no cabo */
+    assert(jq_charge_decide(0, 1, 0, 0, 1, 0) == JQ_CHARGE_NONE); /* plugado sem carregar */
+    assert(jq_charge_decide(0, 0, 1, 0, 1, 0) == JQ_CHARGE_EXIT);
+    assert(jq_charge_decide(0, 0, 0, 0, 1, 0) == JQ_CHARGE_NONE);
+    /* cara por carga: sonolento -> acordado -> esbugalhado */
+    {
+        jq_face_t f15 = jq_face_for_charge(15);
+        jq_face_t f40 = jq_face_for_charge(40);
+        jq_face_t f70 = jq_face_for_charge(70);
+        jq_face_t f100 = jq_face_for_charge(100);
+        assert(f15.open < 0.2f);                 /* olho fechado */
+        assert(f40.open > f15.open && f40.open < 0.7f);
+        assert(f70.open > 0.8f && f70.open < 1.1f); /* acordado */
+        assert(f100.open > 1.3f);                /* esbugalhado */
+        assert(f100.mouth > f70.mouth && f70.mouth > f15.mouth);
+        assert(f100.happy < 0.5f);               /* olho aberto, nao ^^ */
+        assert(jq_face_for_charge(-1).open == 0.0f);
+        assert(jq_face_for_charge(140).open == f100.open);
+    }
     puts("test_status: OK");
     return 0;
 }

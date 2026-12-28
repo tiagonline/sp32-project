@@ -51,6 +51,35 @@ static inline jq_face_t jq_face_for_activity(jq_activity_t a) {
     }
 }
 
+/* Cara da tela de carregamento (28/12/2026, pedido do Ti): o Juca
+ * vai ficando mais ativo conforme carrega — pouca carga sonolento
+ * de olhos fechados, meio caminho acordando, perto de cheio olho
+ * aberto animado e a 100% olho esbugalhado ativao (open > 1 =
+ * olho mais alto que o normal no jq_face_cell). Interpolado entre
+ * marcos, sem salto; sem leitura (-1) fica sonolento. */
+static inline jq_face_t jq_face_for_charge(int pct) {
+    static const struct { int pct; float open, happy, mouth, curve, blush; } K[] = {
+        {   0, 0.00f, 0.00f, 0.15f, 0.00f, 0.60f },  /* apagado */
+        {  15, 0.08f, 0.00f, 0.15f, 0.15f, 0.70f },  /* sonolento */
+        {  40, 0.45f, 0.15f, 0.25f, 0.55f, 0.85f },  /* acordando */
+        {  70, 0.95f, 0.35f, 0.40f, 0.90f, 1.00f },  /* acordado */
+        {  90, 1.15f, 0.35f, 0.60f, 1.00f, 1.00f },  /* animado */
+        { 100, 1.45f, 0.30f, 0.85f, 1.00f, 1.00f },  /* esbugalhado */
+    };
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    int i = 0;
+    while (i < 4 && pct > K[i + 1].pct) i++;
+    float k = (float)(pct - K[i].pct) / (float)(K[i + 1].pct - K[i].pct);
+    jq_face_t f = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    f.open  = K[i].open  + (K[i + 1].open  - K[i].open)  * k;
+    f.happy = K[i].happy + (K[i + 1].happy - K[i].happy) * k;
+    f.mouth = K[i].mouth + (K[i + 1].mouth - K[i].mouth) * k;
+    f.curve = K[i].curve + (K[i + 1].curve - K[i].curve) * k;
+    f.blush = K[i].blush + (K[i + 1].blush - K[i].blush) * k;
+    return f;
+}
+
 static inline float jq_face_lerp(float a, float b, float k) { return a + (b - a) * k; }
 
 /* Aproxima o rosto do alvo; ~90% do caminho em 0,3 s. */

@@ -786,3 +786,50 @@ alaranjado, nuvens passeando e chuva com começo/fim graduais.
   `dia_passando.gif` e `chuva_chegando_e_saindo.gif` no pacote.
   Limite: passagem real da chuva e hora do relógio da placa só
   provam com a placa pareada.
+
+### Tela de carregamento (28/12/2026, desenho do Ti)
+
+Mockups aprovados (`mockup-carregamento-barra-{15,40,70,100}-redonda`):
+preto puro AMOLED, aro grosso preenchido em volta da tela com
+pontas arredondadas (0% e ponta que avança; 100% fecha a volta
+junto do percentual), cor viajando ao longo da barra
+(vermelho → laranja → amarelo → verde, interpolada entre âncoras
+em `jq_charge_color()`), percentual pequeno embutido na linha do
+aro no topo interrompendo a barra, sem texto "CARREGANDO" e sem
+relógio. Juquinha grandão no centro com raiozinho pulsando.
+
+Refinamento do Ti: o Juca fica mais ativo conforme carrega —
+`jq_face_for_charge()` interpola marcos (0/15 sonolento de olhos
+fechados, 40 acordando, 70 acordado, 90 animado, 100 olho
+esbugalhado com `open` 1,45 e boca aberta); o corpo acompanha
+(orelha caída <40%, neutra <85%, em pé depois). Movimento leve
+contínuo pra não marcar o AMOLED: respiração/balanço com ritmo e
+amplitude crescendo com a carga + deslocamento anti burn-in do
+AOD (`jq_aod_offset`) na cara, no raio, no percentual e no centro
+do aro.
+
+Comportamento (`jq_charge_decide()` em `include/jq_status.h`):
+plugou/carregando (ou `charge_done`) entra a partir de tela calma
+(Home/Agenda/Luzes/Clima/Cuidar/Menu/Sono/AOD), sem interromper
+conversa, fidget, jogo ou cena de cuidado — nesses casos espera
+voltar pra uma tela calma. Toque volta pra Home e dispensa até
+desplugar/replugar. Desplugou (sem USB e sem charging) sai pra
+Home. A 100% o carregador pode parar de reportar `charging` com o
+cabo plugado: o USB segura a tela até toque/desplugar. Sem leitura
+de percentual (-1): trilho apagado e cara sonolenta, sem número
+inventado. Na tela de carregamento o sono econômico não entra
+(ela é a tela de repouso no cabo).
+
+Overrides: `JQ_SIM_PAGE=carregando JQ_SIM_BATTERY=<pct>` (carregando
+forçado) e `JQ_SIM_CHARGING=1` em qualquer tela. Asserts novos em
+`tests/test_status.c` (cor/âncoras/clamp, matriz de
+entrada/saída, progressão da cara) — 12 suítes verdes,
+`install_v3.sh` e build do simulador OK. Screenshots reais
+466×466: `sim-carregando-15-redonda` (sonolento),
+`sim-carregando-70-redonda` (acordado) e
+`sim-carregando-100-redonda` (esbugalhado). A entrada pelo
+cenário do simulador (`battery=70 usb=true charging=true`, sem
+override de página) também caiu na tela. Limite honesto: o toque
+de cenário do simulador não chega ao renderer (nem na tela de
+sono), então dispensar pelo toque, detecção real do cabo e
+percentual de verdade só provam na placa pareada.
