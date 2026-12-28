@@ -86,6 +86,14 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
    enxágue), Saúde e Dormir. Convive com os 12
    fidgets anti-celular e o módulo de som. Detalhe e limites em
    `custom/README.md`.
+10. **Balão com a resposta real do Muse (v9, 27/12/2026)**: a legenda
+    que o SDK recebe vira balão de fala desenhado pelo renderer nas
+    telas Escuta/Respondendo (`jq_caption.h`: UTF-8 dobrado pra fonte
+    3×5 sem acento, quebra em linhas e páginas que viram a cada
+    3,5 s); a tela segura o balão um tempo depois da fala pra dar pra
+    ler. O balão fixo da arte saiu das cenas. Limite honesto: no
+    simulador a legenda é de teste (scenario/`JQ_SIM_CAPTION`);
+    resposta de verdade só prova com a placa pareada.
 
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 

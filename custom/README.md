@@ -592,3 +592,25 @@ Screenshots reais 466×466: `sim-cuidar-{comer,banho,saude,dormir}`
 (+ `-redonda`). Limites: som das cenas sintetizado e entregue no
 mesmo hook fraco dos fidgets (saída de verdade só com a placa);
 toque contínuo (esfregar) provado só no simulador.
+
+## Balão com a resposta real do Muse (v9, 27/12/2026)
+
+A legenda do SDK (`muse_state_caption`) é repassada ao renderer por
+`juquinha_set_caption()` (patch `JUQUINHA_CAPTION` em `muse_ui.c`,
+aplicado pelo `install_v3.sh`, que também suprime a faixa de legenda
+padrão do SDK pra tela ficar cheia). Lógica pura em
+`include/jq_caption.h`: UTF-8 dobrado pra maiúsculas sem acento (a
+fonte 3×5 não tem acento), quebra em linhas de 20 colunas e páginas
+de 4 linhas que viram a cada 3,5 s; teste em `tests/test_caption.c`.
+O balão é desenhado pelo renderer nas telas Escuta/Respondendo — o
+balão fixo com texto de mentira saiu da arte (`gen_art_v2.py`) — e,
+com balão na tela, relógio, setinha de voltar e faixa de legenda de
+baixo saem da frente. Ao terminar de falar, a tela Respondendo segura
+o balão por 4 s + 3,5 s por página antes de voltar pra Home.
+Overrides: `JQ_SIM_PAGE=respondendo|escuta` com
+`JQ_SIM_CAPTION="texto"`, ou scenario do simulador
+(`face=speaking` + `caption=...`, caminho real da legenda).
+Screenshots reais 466×466: `sim-v9-balao-redonda` e
+`sim-v9-balao-escuta-redonda`. Limites: no simulador a legenda é de
+teste; a resposta de verdade (transcrição, tempo de chegada da
+legenda, leitura na tela redonda) só prova com a placa pareada.

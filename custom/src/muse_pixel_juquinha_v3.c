@@ -88,6 +88,7 @@
 #include "jq_games.h"
 #include "jq_care_scenes.h"
 #include "jq_save.h"
+#include "jq_caption.h"
 #ifdef ESP_PLATFORM
 #include "nvs.h"
 #endif
@@ -117,6 +118,8 @@ static int in_circle(int lx, int ly, int cx, int cy, int r);
 static int face_overlay(int sx, int sy, uint16_t *out);
 static void face_update(uint32_t dt_ms);
 static jq_face_t s_face;
+static jq_caption_t s_cap;          /* resposta do Muse */
+static float s_cap_t, s_reply_until;
 static jq_catch_t s_catch;
 static jq_quiz_t s_quiz;
 static jq_care_scene_t s_care_scene;
@@ -218,14 +221,16 @@ static const char *glyph(char c) {
     case 'K': return "# # # # ##  # # # #";
     case 'L': return "#   #   #   #   ###";
     case 'M': return "# # ### ### # # # #";
-    case 'N': return "# # ### ### # # # #";
+    case 'N': return "##  # # # # # # # #";
+    case '?': return "##    #  #       # ";
+    case '\'': return " #   #             ";
     case 'O': return " #  # # # # # #  # ";
     case 'P': return "##  # # ##  #   #  ";
     case 'Q': return " #  # # # # ##   ##";
     case 'R': return "##  # # ##  # # # #";
     case 'S': return " ## #    #    # ## ";
     case 'T': return "###  #   #   #   # ";
-    case 'U': return "# # # # # # # #  # ";
+    case 'U': return "# # # # # # # # ###";
     case 'V': return "# # # # # # # #  # ";
     case 'W': return "# # # # ### ### # #";
     case 'X': return "# # # #  #  # # # #";
@@ -572,7 +577,11 @@ static void ensure_init(void) {
       }
     }
     const char *cap = getenv("JQ_SIM_CAPTION");
-    if (cap) { strncpy(s_caption, cap, sizeof(s_caption) - 1); }
+    if (cap) { /* legenda de teste: balao (v9) + faixa de baixo */
+        strncpy(s_caption, cap, sizeof(s_caption) - 1);
+        jq_caption_set(&s_cap, cap);
+        s_cap_t = s_t;
+    }
     const char *pg = getenv("JQ_SIM_PAGE");
     if (pg) {
         int p = !strcmp(pg, "escuta") ? PAGE_ESCUTA
@@ -938,16 +947,26 @@ void muse_pixel_render(const muse_pose_t *p) {
             jq_event(&s_jq, JQ_EV_WAKE_WORD, 0); goto_page(PAGE_ESCUTA);
         } else if (p->mode == MUSE_MODE_SPEAKING) {
             jq_event(&s_jq, JQ_EV_REPLY_START, 0); goto_page(PAGE_RESPONDENDO);
+        } else if (p->mode == MUSE_MODE_THINKING) {
+            goto_page(PAGE_RESPONDENDO);
         } else if (p->mode == MUSE_MODE_OFF) {
             goto_page(PAGE_AOD); /* botao/sleep aciona o AOD com transicao */
         } else if (s_last_mode == MUSE_MODE_OFF) {
             goto_page(PAGE_HOME);
-        } else if (s_last_mode == MUSE_MODE_SPEAKING || s_last_mode == MUSE_MODE_LISTENING) {
+        } else if (s_last_mode == MUSE_MODE_SPEAKING || s_last_mode == MUSE_MODE_THINKING) {
+            jq_event(&s_jq, JQ_EV_REPLY_END, 0);
+            goto_page(PAGE_RESPONDENDO); /* segura o balao enquanto da pra ler */
+            s_reply_until = s_t + 4.0f + 3.5f * jq_caption_pages(&s_cap);
+        } else if (s_last_mode == MUSE_MODE_LISTENING) {
             jq_event(&s_jq, JQ_EV_REPLY_END, 0); goto_page(PAGE_HOME);
         } else if (p->mode == MUSE_MODE_ERROR) {
             jq_event(&s_jq, JQ_EV_SCOLD, 0);
         }
         s_last_mode = p->mode;
+    }
+    if (s_reply_until > 0 && s_t > s_reply_until) {
+        s_reply_until = 0;
+        if (s_page == PAGE_RESPONDENDO && p->mode == MUSE_MODE_IDLE) goto_page(PAGE_HOME);
     }
     if (p->happy > 0.5f) jq_event(&s_jq, JQ_EV_PET, 0);
     jq_event(&s_jq, JQ_EV_TICK, dt_ms);
@@ -976,9 +995,8 @@ void muse_pixel_render(const muse_pose_t *p) {
         s_dog = (s_hour >= 22 || s_hour < 6 || s_jq.emotion == JQ_EMO_SLEEPY)
               ? D_SONO : dog_for_emotion(s_jq.emotion);
         if (s_dog == D_NEUTRO && ((int)(p->t * 2) % 9) == 0) s_dog = D_NEUTRO;
-    } else if (p->mode == MUSE_MODE_SPEAKING || s_page == PAGE_RESPONDENDO) {
-        float lvl = p->mode == MUSE_MODE_SPEAKING ? p->level
-                  : 0.35f + 0.3f * ((int)(p->t * 6) % 3) / 2.0f; /* demo sem audio */
+    } else if (p->mode == MUSE_MODE_SPEAKING) {
+        float lvl = p->level;
         s_dog = D_FALA0 + (int)jq_lipsync_feed(&s_ls, lvl, dt_ms ? dt_ms : 33);
     } else if (s_page == PAGE_ESCUTA || p->mode == MUSE_MODE_LISTENING) {
         s_dog = D_OUVINDO;
@@ -1019,6 +1037,26 @@ static int clock_overlay(int lx, int ly, uint16_t *out) {
                                              : rgb565(46, 34, 30);
     return 1;
 }
+/* A placa chama isto quando a legenda do SDK muda (patch em muse_ui.c). */
+void juquinha_set_caption(const char *utf8) {
+    jq_caption_set(&s_cap, utf8 ? utf8 : "");
+    s_cap_t = s_t;
+}
+
+static int balloon_overlay(int lx, int ly, uint16_t *out) {
+    if (s_cap.n == 0 || lx < 28 || lx > 204 || ly < 30 || ly > 90) return 0;
+    if ((lx < 31 || lx > 201) && (ly < 33 || ly > 87)) return 0; /* cantos 8-bit */
+    int pages = jq_caption_pages(&s_cap);
+    int page = (int)((s_t - s_cap_t) / 3.5f);
+    if (page >= pages) page = pages - 1;
+    if (page < 0) page = 0;
+    *out = lx < 30 || lx > 202 || ly < 32 || ly > 88 ? rgb565(74, 42, 34) : rgb565(255, 248, 235);
+    for (int r = 0; r < JQ_CAP_ROWS && page * JQ_CAP_ROWS + r < s_cap.n; r++)
+        if (text_hit(s_cap.line[page * JQ_CAP_ROWS + r], 116, 35 + 13 * r, 2, lx, ly))
+            *out = rgb565(74, 42, 34);
+    return 1;
+}
+
 static int caption_overlay(int lx, int ly, const char *text, uint16_t *out) {
     if (!in_rrect(lx, ly, 34, 196, 199, 220, 11)) return 0;
     *out = text_hit(text, 116, 203, 2, lx, ly) ? rgb565(74, 48, 32)
@@ -3168,7 +3206,10 @@ static uint16_t pixel_at(int lx, int ly) {
     if (s_page == PAGE_ZIPER) return fg_zipper_pixel(lx, ly);
     uint16_t out;
     int hit;
-    if (s_page != PAGE_CLIMA && s_page != PAGE_AGENDA && (hit = clock_overlay(lx, ly, &out))) return out;
+    /* com balao de resposta na tela, relogio sai da frente (v9) */
+    if (s_page != PAGE_CLIMA && s_page != PAGE_AGENDA
+        && !((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && s_cap.n)
+        && (hit = clock_overlay(lx, ly, &out))) return out;
     if (s_page == PAGE_HOME && (hit = shortcut_overlay(lx, ly, &out))) {
         if (hit == 1) return out;
         return blend565(bg_pal()[bg_pix()[ly * JQ_ART_W + lx]], out, 55);
@@ -3185,11 +3226,15 @@ static uint16_t pixel_at(int lx, int ly) {
         int lab = text_hit_outline("CUIDAR", CARE_BTN_X + 4, CARE_BTN_Y + 17, 1, lx, ly);
         if (lab) return lab == 2 ? rgb565(255, 248, 235) : rgb565(52, 44, 58);
     }
-    if (s_page != PAGE_HOME && s_page != PAGE_CUIDAR && (hit = back_overlay(lx, ly, &out))) return out;
+    if (s_page != PAGE_HOME && s_page != PAGE_CUIDAR
+        && !((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && s_cap.n)
+        && (hit = back_overlay(lx, ly, &out))) return out;
     if (clima_overlay(lx, ly, &out)) return out;
     if (agenda_overlay(lx, ly, &out)) return out;
-    if (s_page == PAGE_RESPONDENDO && caption_overlay(lx, ly, s_caption, &out)) return out;
-    if (s_page == PAGE_ESCUTA && caption_overlay(lx, ly, "OUVINDO", &out)) return out;
+    if ((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && balloon_overlay(lx, ly, &out))
+        return out;
+    if (s_page == PAGE_RESPONDENDO && !s_cap.n && caption_overlay(lx, ly, s_caption, &out)) return out;
+    if (s_page == PAGE_ESCUTA && !s_cap.n && caption_overlay(lx, ly, "OUVINDO", &out)) return out;
     /* cena + sprite */
     uint16_t px = bg_pal()[bg_pix()[ly * JQ_ART_W + lx]];
     px = home_ambient(lx, ly, px);

@@ -329,7 +329,7 @@ def scene_escuta():
                   fill=random.choice([(58, 142, 66), (84, 172, 80)]))
     d.polygon([(S(196), S(178)), (S(218), S(178)), (S(214), S(194)), (S(200), S(194))],
               fill=(196, 110, 72), outline=(140, 74, 46))
-    bubble(d, 50, 30, 188, 80, ["Ouvindo...", "pode falar comigo!"], tail_x=100, sz=11)
+    # balao: desenhado pelo renderer com a resposta real
     heart(d, 178, 72, 5)
     # ondas sonoras
     for i, col in enumerate([(250, 200, 90), (120, 220, 170), (110, 190, 245)]):
@@ -359,8 +359,7 @@ def scene_respondendo():
     d.rounded_rectangle(box(52, 182, 76, 204), radius=S(4), fill=(252, 246, 238),
                         outline=(150, 120, 100), width=int(S(1.2)))
     heart(d, 64, 193, 5.5)
-    bubble(d, 96, 30, 222, 96, ["Entendi!", "Amanha as 9h te", "lembro do passeio," , "pode deixar!"],
-           tail_x=118, sz=10)
+    # balao: desenhado pelo renderer com a resposta real
     # notas musicais
     for x, y, col in ((196, 116, (244, 130, 170)), (214, 100, (250, 200, 90))):
         d.ellipse(box(x, y + 8, x + 8, y + 14), fill=col)

@@ -14,6 +14,9 @@ cp "$ROOT/custom/include/jq_face.h" "$DST/jq_face.h"
 cp "$ROOT/custom/include/jq_save.h" "$DST/jq_save.h"
 cp "$ROOT/custom/include/jq_games.h" "$DST/jq_games.h"
 cp "$ROOT/custom/include/jq_care_scenes.h" "$DST/jq_care_scenes.h"
+cp "$ROOT/custom/include/jq_caption.h" "$DST/jq_caption.h"
+cp "$ROOT/custom/src/juquinha.c" "$DST/juquinha_core.c"
+cp "$ROOT/custom/include/juquinha.h" "$DST/juquinha.h"
 cp "$ROOT/custom/include/weather.h" "$DST/weather.h"
 cp "$ROOT/custom/src/weather.c" "$DST/weather_core.c"
 cp "$ROOT/custom/include/fidget.h" "$DST/fidget.h"
@@ -77,4 +80,23 @@ static void on_canvas_clicked(lv_event_t *e)""", 1)
 else:
     print("patch fidget touch muse_ui.c ja aplicado")
 PY2
+python3 - "$ROOT" <<'PY3'
+import sys
+ui = f"{sys.argv[1]}/sdk/esp32/components/muse/muse_ui.c"
+s = open(ui).read()
+if "JUQUINHA_CAPTION" not in s:
+    anchor = "    bool fresh = muse_state_caption(caption, sizeof(caption), &s_caption_version);\n"
+    assert anchor in s, "ancora caption muse_ui.c"
+    layout = "    if (answer != s_answer || relaid) {\n"
+    assert layout in s, "ancora answer muse_ui.c"
+    s = s.replace(layout, "    answer = -1; /* JUQUINHA_CAPTION: tela cheia; a resposta vai no balao */\n" + layout, 1)
+    s = s.replace(anchor, anchor + """    /* JUQUINHA_CAPTION: a resposta vai pro balao do renderer. */
+    extern void juquinha_set_caption(const char *utf8) __attribute__((weak));
+    if (fresh && juquinha_set_caption) juquinha_set_caption(caption);
+""", 1)
+    open(ui, "w").write(s)
+    print("patch caption muse_ui.c ok")
+else:
+    print("patch caption muse_ui.c ja aplicado")
+PY3
 echo "v3 instalado"
