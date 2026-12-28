@@ -15,6 +15,7 @@ cp "$ROOT/custom/include/jq_save.h" "$DST/jq_save.h"
 cp "$ROOT/custom/include/jq_games.h" "$DST/jq_games.h"
 cp "$ROOT/custom/include/jq_care_scenes.h" "$DST/jq_care_scenes.h"
 cp "$ROOT/custom/include/jq_caption.h" "$DST/jq_caption.h"
+cp "$ROOT/custom/include/jq_haptic.h" "$DST/jq_haptic.h"
 cp "$ROOT/custom/src/juquinha.c" "$DST/juquinha_core.c"
 cp "$ROOT/custom/include/juquinha.h" "$DST/juquinha.h"
 cp "$ROOT/custom/include/weather.h" "$DST/weather.h"
@@ -99,4 +100,16 @@ if "JUQUINHA_CAPTION" not in s:
 else:
     print("patch caption muse_ui.c ja aplicado")
 PY3
+python3 - "$ROOT" <<'PY4'
+import sys
+k = f"{sys.argv[1]}/sdk/esp32/components/muse/Kconfig"
+s = open(k).read()
+if "JUQUINHA_SOUND" not in s:
+    anchor = "    config CAPABILITIES_REGISTRY\n        bool\n"
+    assert anchor in s, "ancora Kconfig CAPABILITIES_REGISTRY"
+    # JUQUINHA_SOUND: liga o caminho de sons de app (som dos fidgets)
+    s = s.replace(anchor, anchor + "        # JUQUINHA_SOUND\n        default y\n", 1)
+    open(k, "w").write(s)
+    print("patch Kconfig som ok")
+PY4
 echo "v3 instalado"

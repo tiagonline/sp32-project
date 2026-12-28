@@ -1055,7 +1055,7 @@ void jq_newton_reset(jq_fidgets_t *f) {
     for (int i = 0; i < JQ_NEWTON_BALLS; i++) {
         n->theta[i] = 0.0f; n->vel[i] = 0.0f;
     }
-    n->theta[0] = -0.40f; /* ponta esquerda levantada, igual ao reel */
+    n->theta[0] = -0.33f; /* ponta esquerda levantada, igual ao reel */
     n->dragging = -1;
 }
 void jq_newton_ball_pos(const jq_fidgets_t *f, int i, float *x, float *y) {
@@ -1091,7 +1091,7 @@ int jq_newton_touch(jq_fidgets_t *f, jq_touch_phase_t ph, int x, int y,
         if (dt > 0)
             n->vel[i] = clampf((ang - n->theta[i]) * 1000.0f / (float)dt,
                                -6.0f, 6.0f);
-        n->theta[i] = clampf(ang, -1.15f, 1.15f);
+        n->theta[i] = clampf(ang, -0.33f, 0.33f);
         n->last_move_ms = now_ms;
         return JQ_FG_NONE;
     }

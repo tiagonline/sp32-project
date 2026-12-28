@@ -76,6 +76,13 @@
  * (JQ_SND_NHAC pelo mesmo hook dos fidgets).
  *   JQ_SIM_PAGE=comer|banho|saude|dormir
  *   JQ_SIM_FOOD=torta|jabuticaba|bolo|melancia|sanduiche|coxinha
+ * Balao de resposta (v9): legenda real do Muse vira balao de fala.
+ * Fidgets v10 (27/12/2026): visual 8-bit colorido (bloco 2x2 tingido
+ * por fidget), menu direto sem carinha (ultimo item VOLTAR), aba de
+ * voltar na borda, cortes corrigidos (ziper sobe, Newton limitado,
+ * parede do labirinto), Apertar com o sprite do Juquinha amassando,
+ * som no alto-falante via muse_voice_play_sound (placa) e vibracao
+ * por evento no GPIO16 (jq_haptic.h; simulador: JQ_SIM_HAPTIC=1).
  */
 #define _POSIX_C_SOURCE 200809L
 #include "muse_pixel.h"
@@ -89,6 +96,11 @@
 #include "jq_care_scenes.h"
 #include "jq_save.h"
 #include "jq_caption.h"
+#include "jq_haptic.h"
+#ifdef ESP_PLATFORM
+#include "driver/gpio.h"
+#include "esp_timer.h"
+#endif
 #ifdef ESP_PLATFORM
 #include "nvs.h"
 #endif
@@ -332,6 +344,7 @@ static void pick_env(void) {
     s_env = (s_hour >= 6 && s_hour < 18) ? ENV_DIA : ENV_NOITE;
 }
 static void goto_page(int page) {
+    if (page == PAGE_FIDGETS) page = PAGE_MENU; /* sem menu escondido */
     if (page == PAGE_AOD && s_page != PAGE_AOD) s_aod_start = s_t;
     if (s_page == PAGE_AOD && page != PAGE_AOD) s_home_fade_start = s_t;
     s_page = page;
@@ -690,11 +703,56 @@ void juquinha_ui_swipe(int dir) {
 
 /* Toque completo (fidgets V1): pressionar/arrastar/soltar em coordenadas
  * de tela 0..466. Wake word/botao interrompem via mode (render). */
+#ifdef ESP_PLATFORM
+/* Alto-falante pelo caminho de "sons de app" do SDK: ele recusa sozinho
+ * enquanto o Muse ouve ou fala. Sem CAPABILITIES_REGISTRY fica mudo. */
+extern int muse_voice_play_sound(const int16_t *pcm, size_t frames,
+                                 void (*done)(void *, bool, int), void *ctx)
+    __attribute__((weak));
+static volatile bool s_snd_busy;
+static void snd_done(void *ctx, bool played, int left) {
+    (void)ctx; (void)played; (void)left;
+    s_snd_busy = false;
+}
+#endif
 __attribute__((weak)) void juquinha_fidget_sound_pcm(const int16_t *pcm,
                                                      int frames,
                                                      int sample_rate) {
+#ifdef ESP_PLATFORM
+    static int16_t play[4800]; /* 300 ms: o buffer fica vivo ate o done() */
+    (void)sample_rate;         /* ja vem em 16 kHz */
+    if (!muse_voice_play_sound || s_snd_busy || frames <= 0) return;
+    if (frames > 4800) frames = 4800;
+    memcpy(play, pcm, (size_t)frames * sizeof play[0]);
+    s_snd_busy = true;
+    if (!muse_voice_play_sound(play, (size_t)frames, snd_done, NULL)) s_snd_busy = false;
+#else
     (void)pcm; (void)frames; (void)sample_rate;
+#endif
 }
+
+/* Motor no GPIO16 (IN do modulo). No simulador so registra em JQ_SIM_HAPTIC. */
+#define JQ_MOTOR_GPIO 16
+#ifdef ESP_PLATFORM
+static void motor_off(void *arg) { (void)arg; gpio_set_level(JQ_MOTOR_GPIO, 0); }
+#endif
+__attribute__((weak)) void juquinha_vibrate(int ms) {
+#ifdef ESP_PLATFORM
+    static esp_timer_handle_t timer;
+    if (!timer) {
+        const esp_timer_create_args_t args = { .callback = motor_off, .name = "jq_motor" };
+        if (esp_timer_create(&args, &timer) != ESP_OK) return;
+        gpio_reset_pin(JQ_MOTOR_GPIO);
+        gpio_set_direction(JQ_MOTOR_GPIO, GPIO_MODE_OUTPUT);
+    }
+    esp_timer_stop(timer);
+    gpio_set_level(JQ_MOTOR_GPIO, 1);
+    esp_timer_start_once(timer, (uint64_t)ms * 1000);
+#else
+    if (getenv("JQ_SIM_HAPTIC")) fprintf(stderr, "vibra %d ms\n", ms);
+#endif
+}
+
 static void fg_personality(int ev) {
     if (ev & (JQ_FG_PET | JQ_FG_CALM)) jq_event(&s_jq, JQ_EV_PET, 0);
     if (ev & JQ_FG_ANGRY) jq_event(&s_jq, JQ_EV_SCOLD, 0);
@@ -703,12 +761,18 @@ static jq_swipe_back_t s_swipe; /* swipe esquerda->direita = voltar */
 /* menu de icones: grade 4x3, 12 fidgets. A pagina
  * FIDGETS e a carinha (idle); toque nela abre este menu. */
 static const struct { int x, y, page; } FG_MENU[12] = {
-    { 50, 54, PAGE_BOLHA }, { 94, 54, PAGE_APERTAR },
-    { 138, 54, PAGE_SPINNER }, { 182, 54, PAGE_CATRACA },
-    { 50, 116, PAGE_VIOLAO }, { 94, 116, PAGE_BOLINHA },
-    { 138, 116, PAGE_LABIRINTO }, { 182, 116, PAGE_ZIPER },
-    { 50, 178, PAGE_NEWTON }, { 94, 178, PAGE_BOLHAS },
-    { 138, 178, PAGE_DINO }, { 182, 178, PAGE_FIDGETS },
+    { 56, 52, PAGE_BOLHA },
+    { 96, 52, PAGE_APERTAR },
+    { 136, 52, PAGE_SPINNER },
+    { 176, 52, PAGE_CATRACA },
+    { 56, 110, PAGE_VIOLAO },
+    { 96, 110, PAGE_BOLINHA },
+    { 136, 110, PAGE_LABIRINTO },
+    { 176, 110, PAGE_ZIPER },
+    { 56, 168, PAGE_NEWTON },
+    { 96, 168, PAGE_BOLHAS },
+    { 136, 168, PAGE_DINO },
+    { 176, 168, PAGE_HOME },
 };
 void juquinha_ui_touch(int phase, int sx, int sy) {
     ensure_init();
@@ -724,13 +788,18 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
      * Comeca na borda esquerda, nao briga com o arrastar dos fidgets. */
     if ((s_page >= PAGE_AGENDA && s_page <= PAGE_DINO) || (s_page >= PAGE_CUIDAR && s_page <= PAGE_DORMIR)) {
         if (jq_swipe_back_touch(&s_swipe, (jq_touch_phase_t)phase, lx, ly, now)) {
-            /* fidget -> menu de icones; menu -> carinha; carinha -> home */
+            /* fidget -> menu de icones; menu -> home (v10: menu direto) */
             goto_page(s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR
                       || care_scene_is_page(s_page) ? PAGE_CUIDAR
-                      : s_page == PAGE_MENU ? PAGE_FIDGETS
+                      : s_page == PAGE_MENU ? PAGE_HOME
                       : s_page >= PAGE_BOLHA && s_page <= PAGE_DINO ? PAGE_MENU : PAGE_HOME);
             return;
         }
+    }
+    if (phase == 0 && s_page >= PAGE_BOLHA && s_page <= PAGE_DINO
+        && s_page != PAGE_MENU && lx <= 16 && ly >= 92 && ly <= 140) {
+        goto_page(PAGE_MENU); /* aba de voltar da borda (v10) */
+        return;
     }
     if (s_page == PAGE_BOLHA) {
         { int ev = jq_bubble_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now);
@@ -772,7 +841,7 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
                : s_page == PAGE_LABIRINTO
                ? jq_maze_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now)
                : s_page == PAGE_ZIPER
-               ? jq_zipper_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now)
+               ? jq_zipper_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly - 14, now)
                : jq_ratchet_touch(&s_fg, (jq_touch_phase_t)phase, lx, ly, now);
         s_fg.pending_events |= ev;
         if (ev & (JQ_FG_NOTE | JQ_FG_CALM)) jq_event(&s_jq, JQ_EV_PET, 0);
@@ -860,7 +929,7 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
     if (s_page == PAGE_MENU) {
         for (int i = 0; i < 12; i++) {
             int dx = lx - FG_MENU[i].x, dy = ly - FG_MENU[i].y;
-            if (dx * dx + dy * dy < 24 * 24 && FG_MENU[i].page >= 0) {
+            if (dx * dx + dy * dy < 21 * 21) {
                 goto_page(FG_MENU[i].page); return;
             }
         }
@@ -975,6 +1044,12 @@ void muse_pixel_render(const muse_pose_t *p) {
        * Saida via hook fraco: placa liga no muse_audio_write,
        * simulador pode gravar/tocar; sem hook, sintese pronta. */
         int ev = jq_fidgets_drain_events(&s_fg);
+        static uint32_t last_buzz;
+        int buzz = jq_haptic_ms(ev);
+        if (buzz && fg_now_ms() - last_buzz > (uint32_t)buzz + 25) {
+            last_buzz = fg_now_ms();
+            juquinha_vibrate(buzz);
+        }
         if (ev) {
             static int16_t snd_buf[14400]; /* 900 ms a 16 kHz (nota) */
             float strength = 0.8f;
@@ -1013,6 +1088,11 @@ void muse_pixel_render(const muse_pose_t *p) {
                   : D_FELIZ;
     }
     pet_tick(dt_ms);
+    if (s_page == PAGE_APERTAR) { /* Apertar com o Juquinha (v10) */
+        jq_squeeze_mood_t m = s_fg.squeeze.mood;
+        s_dog = m == JQ_SQ_ANGRY ? D_PUTO : m == JQ_SQ_SQUEEZED ? D_SARCASTICO
+              : m == JQ_SQ_HAPPY ? D_FELIZ : D_NEUTRO;
+    }
     face_update(dt_ms);
 }
 
@@ -1464,15 +1544,19 @@ static uint16_t fg_menu_pixel(int lx, int ly) {
     static const char *const labels[12] = {
         "BOLHA", "APERTAR", "SPINNER", "CATRACA",
         "VIOLAO", "BOLINHA", "LABIRINTO", "ZIPER",
-        "NEWTON", "BOLHAS", "DINO", "CARINHA" };
+        "NEWTON", "BOLHAS", "DINO", "VOLTAR" };
     static const int kinds[12] = { 0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11 };
     uint16_t px = 0;
     for (int i = 0; i < 12; i++) {
         int cx = FG_MENU[i].x, cy = FG_MENU[i].y;
         int v = 255;
-        float a = fg_ring(lx, ly, cx, cy, 21, 0.9f);
+        float a = fg_ring(lx, ly, cx, cy, 19, 0.9f);
         if (a > 0) px = fg_ink(px, v, a);
-        if (lx > cx - 26 && lx < cx + 26 && ly > cy - 26 && ly < cy + 26) {
+        if (i == 11) { /* seta de voltar */
+            int dx = lx - cx, dy = ly - cy, ay = dy < 0 ? -dy : dy;
+            if ((ay <= 1 && dx >= -8 && dx <= 9) || (ay <= 7 && dx - ay >= -9 && dx - ay <= -7))
+                px = gray565(v);
+        } else if (lx > cx - 26 && lx < cx + 26 && ly > cy - 26 && ly < cy + 26) {
             a = fg_icon(kinds[i], lx, ly, cx, cy);
             if (a > 0) px = fg_ink(px, v, a);
         }
@@ -1591,30 +1675,6 @@ static float fg_quad(int lx, int ly, float x0, float y0, float cx, float cy,
     float a = 1.0f - best / w;
     return a * a * (3.0f - 2.0f * a);
 }
-/* elipse inclinada (orelha caida): valor normalizado <1 dentro */
-static float fg_rot_n(int lx, int ly, float cx, float cy, float rx, float ry,
-                      float deg) {
-    float r = deg * 0.0174533f, c = cosf(r), s = sinf(r);
-    float dx = lx - cx, dy = ly - cy;
-    float u = (dx * c + dy * s) / rx, v = (-dx * s + dy * c) / ry;
-    return sqrtf(u * u + v * v);
-}
-/* cabeca fofa: superelipse de bochecha cheia e queixo mais estreito */
-static float fg_head_n(int lx, int ly, float cx, float cy, float rx, float ry) {
-    float t = (ly - cy) / ry;
-    float rx_eff = rx * (t > 0 ? 1.0f - 0.16f * t * t : 1.0f + 0.02f * (-t));
-    float dx = fabsf((lx - cx) / rx_eff), dy = fabsf(t);
-    return powf(powf(dx, 2.5f) + powf(dy, 2.5f), 0.4f);
-}
-/* orelha: larga em cima, afunila na ponta de baixo */
-static float fg_ear_n(int lx, int ly, float cx, float cy, float deg) {
-    float r = deg * 0.0174533f, c = cosf(r), sn = sinf(r);
-    float dx = lx - cx, dy = ly - cy;
-    float u = dx * c + dy * sn, v = -dx * sn + dy * c;
-    float rx = 20.0f * (v > 0 ? 1.0f - 0.30f * (v / 39.0f) : 1.0f + 0.06f * (v / 39.0f));
-    float a = u / rx, b = v / 39.0f;
-    return sqrtf(a * a + b * b);
-}
 static float fg_outline(float n, float w) {
     float d = fabsf(n - 1.0f);
     if (d >= w) return 0.0f;
@@ -1622,168 +1682,24 @@ static float fg_outline(float n, float w) {
     return a * a * (3.0f - 2.0f * a);
 }
 
-static uint16_t fg_squeeze_pixel(int lx0, int ly0) {
-    /* tela toda, sem moldura (Ti, 27/12): face ampliada 1.15x em
-     * volta do centro, reconhecivel e encostando nas bordas */
-    lx0 = 116 + (int)((lx0 - 116) / 1.15f);
-    int ly = 122 + (int)((ly0 + 16 - 122) / 1.15f);
-    uint16_t px = 0;
+static uint16_t fg_squeeze_pixel(int lx, int ly) {
+    /* o mesmo Juquinha, grandao; a bochecha apertada amassa pra dentro */
     float amt = s_fg.squeeze.amount;
-    int side = s_fg.squeeze.side;
-    jq_squeeze_mood_t mood = s_fg.squeeze.mood;
-    int lx = lx0;
-    if (side < 0) { lx = 232 - lx0; side = 1; } /* desenho espelhado */
-    float sh = amt * 3.0f;                      /* cabeca pende um tiquinho */
-    int squeezed = amt > 0.25f || mood == JQ_SQ_ANGRY;
-
-    /* cabeca: preenchimento com luz suave no topo-esquerda */
-    {
-        float n = fg_head_n(lx, ly, 116 + sh, 138, 63, 58);
-        if (n < 1.0f) {
-            float glow = fg_dist(lx, ly, 88 + sh, 100);
-            int shade = 10 + (ly - 80) * 14 / 116
-                      + (glow < 70 ? (int)(26 * (1.0f - glow / 70.0f)) : 0);
-            px = fg_ink(px, shade, 0.95f);
-        }
-        float a = fg_outline(n, 0.024f);
-        if (a > 0) px = fg_ink(px, 245, a);
-    }
-    /* orelhas caidas inclinadas, na frente das laterais (mockup 03) */
-    for (int e = 0; e < 2; e++) {
-        float cx = (e ? 184 : 48) + sh, cy = e ? 131 : 135;
-        float deg = e ? -26.0f : 25.0f;
-        float n = fg_ear_n(lx, ly, cx, cy, deg);
-        if (n < 1.0f) {
-            int shade = 20 + (ly - 92) * 34 / 84;   /* ponta mais clara */
-            if (shade > 58) shade = 58;
-            if (shade < 16) shade = 16;
-            px = fg_ink(px, shade, 0.96f);
-        }
-        float a = fg_outline(n, 0.045f);
-        if (a > 0) px = fg_ink(px, 245, a);
-        /* linha interna da orelha */
-        float in = e ? fg_quad(lx, ly, 174 + sh, 106, 167 + sh, 135, 176 + sh, 161, 1.2f)
-                     : fg_quad(lx, ly, 58 + sh, 110, 65 + sh, 139, 56 + sh, 165, 1.2f);
-        if (in > 0) px = fg_ink(px, 165, in * 0.8f);
-    }
-    /* bochecha apertada: volume macio saindo do lado, pregas suaves.
-     * So ela amassa — o resto do rosto fica bonito e inteiro. */
-    if (amt > 0.08f) {
-        float cx = 146 + sh + amt * 11, cy = 149;
-        float n = fg_rot_n(lx, ly, cx, cy, 16 + amt * 13, 14 + amt * 10, -12.0f);
-        if (n < 1.0f) {
-            float glow = fg_dist(lx, ly, cx + 8, cy - 8);
-            int shade = 34 + (glow < 34 ? (int)(30 * (1.0f - glow / 34.0f)) : 0);
-            px = fg_ink(px, shade, 0.92f);
-        }
-        float a = fg_outline(n, 0.05f);
-        if (a > 0 && lx > cx - 4) px = fg_ink(px, 245, a);
-        float crease = fg_quad(lx, ly, cx - 6, cy - 13, cx + 8, cy - 15,
-                               cx + 16, cy - 8, 1.2f);
-        crease = fmaxf(crease, fg_quad(lx, ly, cx - 4, cy + 15, cx + 8, cy + 17,
-                                       cx + 15, cy + 10, 1.2f));
-        crease = fmaxf(crease, fg_quad(lx, ly, cx + 4, cy + 2, cx + 12, cy + 6,
-                                       cx + 13, cy + 14, 1.1f));
-        if (crease > 0) px = fg_ink(px, 205, crease * amt);
-        for (int k = 0; k < 3; k++) { /* risquinhos de aperto */
-            float r = fg_seg(lx, ly, 204, 168 + k * 7, 214, 164 + k * 8, 1.1f);
-            if (r > 0) px = fg_ink(px, 245, r * amt);
+    int side = s_fg.squeeze.side, x = lx, y = ly;
+    if (side && amt > 0.02f) {
+        float dx = (float)(lx - (116 + side * 52)) / 46.0f, dy = (float)(ly - 122) / 46.0f;
+        float k = 1.0f - dx * dx - dy * dy;
+        if (k > 0) {
+            x = lx + (int)(side * amt * 22.0f * k);       /* afunda */
+            y = 122 + (int)((ly - 122) * (1.0f - 0.25f * amt * k)); /* estufa */
         }
     }
-    /* focinho macio + narizinho inclinado */
-    {
-        float n = fg_ellipse_n(lx, ly, 106 + sh, 153, 35, 22);
-        float a = fg_outline(n, 0.045f);
-        if (a > 0 && ly < 156 && lx < 142 + sh) px = fg_ink(px, 225, a * 0.9f);
-        float nose = fg_rot_n(lx, ly, 103 + sh, 147, 11.5f, 8.0f, -8.0f);
-        if (nose < 1.0f) px = fg_ink(px, 8, 0.95f);
-        a = fg_outline(nose, 0.1f);
-        if (a > 0) px = fg_ink(px, 245, a);
-        float hn = fg_ellipse_n(lx, ly, 99 + sh, 143.5f, 4.2f, 2.0f);
-        if (hn < 1.0f) px = fg_ink(px, 235, 0.85f);
-        static const int dots[6][2] = { {84,160},{92,165},{80,166},
-                                        {126,160},{134,164},{120,166} };
-        for (int i = 0; i < 6; i++)
-            if (fg_dist(lx, ly, dots[i][0] + sh, dots[i][1]) < 1.25f)
-                px = gray565(145);
-        float ph = fg_quad(lx, ly, 103 + sh, 155, 102 + sh, 163, 105 + sh, 170, 1.2f);
-        if (ph > 0) px = fg_ink(px, 220, ph);
-    }
-    /* boca em curva: sorriso no carinho, ondulada puxada na careta */
-    {
-        float a;
-        if (mood == JQ_SQ_HAPPY) {
-            a = fg_quad(lx, ly, 84 + sh, 166, 105 + sh, 182, 128 + sh, 166, 1.5f);
-            float tg = fg_ellipse_n(lx, ly, 106 + sh, 176, 8, 6);
-            if (tg < 1.0f && ly > 172) px = fg_ink(px, 120, 0.9f);
-            float ta = fg_outline(tg, 0.14f);
-            if (ta > 0 && ly > 171) px = fg_ink(px, 220, ta);
-        } else if (squeezed) {
-            a = fg_quad(lx, ly, 80 + sh, 170, 98 + sh, 181, 120 + sh, 174, 1.5f);
-            a = fmaxf(a, fg_quad(lx, ly, 120 + sh, 174, 140 + sh, 168,
-                                 150 + sh, 161, 1.5f));
-            a = fmaxf(a, fg_quad(lx, ly, 150 + sh, 161, 157 + sh, 165,
-                                 158 + sh, 172, 1.2f)); /* preguinha do canto */
-        } else {
-            a = fg_quad(lx, ly, 90 + sh, 168, 105 + sh, 176, 122 + sh, 168, 1.4f);
-        }
-        if (a > 0) px = fg_ink(px, 245, a);
-    }
-    /* olhos e sobrancelhas por humor, tudo em curva */
-    if (mood == JQ_SQ_HAPPY) {
-        float a = fg_quad(lx, ly, 70 + sh, 124, 84 + sh, 112, 98 + sh, 124, 1.8f);
-        a = fmaxf(a, fg_quad(lx, ly, 134 + sh, 124, 148 + sh, 112, 162 + sh, 124, 1.8f));
-        a = fmaxf(a, fg_quad(lx, ly, 72 + sh, 104, 84 + sh, 99, 96 + sh, 104, 1.3f));
-        a = fmaxf(a, fg_quad(lx, ly, 136 + sh, 104, 148 + sh, 99, 160 + sh, 104, 1.3f));
-        /* bochechinhas de alegria */
-        a = fmaxf(a, fg_quad(lx, ly, 64 + sh, 146, 72 + sh, 151, 82 + sh, 150, 1.2f) * 0.7f);
-        a = fmaxf(a, fg_quad(lx, ly, 150 + sh, 150, 160 + sh, 151, 168 + sh, 146, 1.2f) * 0.7f);
-        if (a > 0) px = fg_ink(px, 245, a);
-        float hx = 158, hy = 90 - fmodf(s_t * 9.0f, 18.0f);
-        float ha = fg_quad(lx, ly, hx, hy + 3, hx - 8, hy - 5, hx - 4, hy - 9, 1.4f);
-        ha = fmaxf(ha, fg_quad(lx, ly, hx - 4, hy - 9, hx, hy - 10, hx, hy + 3, 1.4f));
-        ha = fmaxf(ha, fg_quad(lx, ly, hx, hy + 3, hx + 8, hy - 5, hx + 4, hy - 9, 1.4f));
-        ha = fmaxf(ha, fg_quad(lx, ly, hx + 4, hy - 9, hx, hy - 10, hx, hy + 3, 1.4f));
-        ha = fmaxf(ha, fg_quad(lx, ly, hx - 7, hy - 2, hx - 4, hy + 5, hx, hy + 9, 1.4f));
-        ha = fmaxf(ha, fg_quad(lx, ly, hx + 7, hy - 2, hx + 4, hy + 5, hx, hy + 9, 1.4f));
-        if (ha > 0) px = fg_ink(px, 245, ha);
-    } else if (squeezed) {
-        /* olho esquerdo meio fechado, branco, com prega embaixo */
-        float n = fg_ellipse_n(lx, ly, 84 + sh, 125, 11, 6.5f);
-        if (n < 1.0f && ly >= 122) px = gray565(242);
-        float a = fg_quad(lx, ly, 70 + sh, 121, 84 + sh, 115, 99 + sh, 120, 1.8f);
-        a = fmaxf(a, fg_quad(lx, ly, 74 + sh, 133, 86 + sh, 138, 97 + sh, 132, 1.2f) * 0.8f);
-        a = fmaxf(a, fg_quad(lx, ly, 72 + sh, 107, 84 + sh, 102, 96 + sh, 106, 1.3f));
-        /* olho direito apertadinho + rugas na testa */
-        a = fmaxf(a, fg_quad(lx, ly, 133 + sh, 127, 148 + sh, 117, 163 + sh, 125, 1.9f));
-        a = fmaxf(a, fg_quad(lx, ly, 138 + sh, 132, 149 + sh, 126, 159 + sh, 131, 1.2f) * 0.85f);
-        a = fmaxf(a, fg_quad(lx, ly, 123 + sh, 109, 138 + sh, 100, 154 + sh, 107, 1.4f));
-        a = fmaxf(a, fg_quad(lx, ly, 129 + sh, 115, 140 + sh, 109, 151 + sh, 114, 1.2f) * 0.8f);
-        if (a > 0) px = fg_ink(px, 245, a);
-    } else {
-        for (int e = 0; e < 2; e++) {
-            float cx = (e ? 148 : 84) + sh;
-            float n = fg_ellipse_n(lx, ly, cx, 120, 6.5f, 7.5f);
-            if (n < 1.0f) px = gray565(242);
-            if (fg_dist(lx, ly, cx - 2, 117) < 1.8f) px = gray565(30);
-            float a = fg_quad(lx, ly, cx - 12, 106, cx, 101, cx + 12, 106, 1.3f);
-            if (a > 0) px = fg_ink(px, 225, a);
-        }
-    }
-    /* balaozinho de reclamacao (mockup 03) */
-    if (amt > 0.45f) {
-        if (in_rrect(lx, ly, 122, 48, 194, 82, 12)) {
-            int edge = !in_rrect(lx, ly, 124, 50, 192, 80, 11);
-            px = edge ? gray565(245) : 0;
-        }
-        float tail = fg_seg(lx, ly, 140, 82, 138, 94, 1.3f);
-        tail = fmaxf(tail, fg_seg(lx, ly, 154, 82, 138, 94, 1.3f));
-        if (tail > 0) px = fg_ink(px, 245, tail);
-        if (text_hit("O, SO!", 158, 59, 2, lx, ly)) px = gray565(245);
-        if (lx >= 134 && lx <= 138 && ly >= 54 && ly <= 56) px = gray565(245);
-        if (lx >= 135 && lx <= 137 && ly == 53) px = gray565(245);
-    }
-    return px;
+    int sx = (x - 11) * JQ_DOG_W / 210, sy = (y - 22) * JQ_DOG_W / 210;
+    if (x < 11 || y < 22 || sx >= JQ_DOG_W || sy >= JQ_DOG_W) return 0;
+    uint16_t fc;
+    if (face_overlay(sx, sy, &fc)) return fc;
+    uint8_t idx = DOG_PIX[s_dog][sy * JQ_DOG_W + sx];
+    return idx ? DOG_PAL[s_dog][idx] : 0;
 }
 
 /* ---------- Fidgets V2: spinner / violao / catraca ----------
@@ -3186,13 +3102,68 @@ static uint16_t care_scene_pixel(int lx, int ly) {
     return px;
 }
 
+static uint16_t fg_raw(int lx, int ly) {
+    switch (s_page) {
+    case PAGE_BOLHA: return fg_bubble_pixel(lx, ly);
+    case PAGE_SPINNER: return fg_spinner_pixel(lx, ly);
+    case PAGE_VIOLAO: return fg_guitar_pixel(lx, ly);
+    case PAGE_CATRACA: return fg_ratchet_pixel(lx, ly);
+    case PAGE_BOLINHA: return fg_ball_pixel(lx, ly);
+    case PAGE_LABIRINTO: return fg_maze_pixel(lx, ly);
+    case PAGE_ZIPER: return fg_zipper_pixel(lx, ly - 14);
+    case PAGE_NEWTON: return fg_newton_pixel(lx, ly);
+    case PAGE_BOLHAS: return fg_freebubbles_pixel(lx, ly);
+    case PAGE_DINO: return fg_dino_pixel(lx, ly);
+    default: return 0;
+    }
+}
+
+static int luma(uint16_t c) { return ((c >> 11) * 2 + ((c >> 5) & 63) + (c & 31) * 2) * 255 / 187; }
+
+/* Visual 8-bit colorido (v10): bloco 2x2 com o traco mais aceso,
+ * tingido na cor do fidget; Apertar mostra o Juquinha de verdade. */
+static uint16_t fg_styled(int lx, int ly) {
+    static const uint8_t COR[10][3] = {
+        { 120, 214, 255 }, { 255, 122, 160 }, { 255, 200, 90 }, { 160, 232, 120 },
+        { 255, 160, 90 }, { 186, 160, 255 }, { 120, 232, 210 }, { 230, 230, 120 },
+        { 150, 200, 255 }, { 150, 240, 170 } };
+    if (lx <= 7 && ly >= 100 && ly <= 132) return rgb565(255, 248, 235); /* voltar */
+    if (s_page == PAGE_APERTAR) return fg_squeeze_pixel(lx, ly);
+    int i = s_page == PAGE_BOLHA ? 0 : s_page == PAGE_SPINNER ? 2 : s_page == PAGE_CATRACA ? 3
+          : s_page == PAGE_VIOLAO ? 4 : s_page == PAGE_BOLINHA ? 5 : s_page == PAGE_LABIRINTO ? 6
+          : s_page == PAGE_ZIPER ? 7 : s_page == PAGE_NEWTON ? 8 : s_page == PAGE_BOLHAS ? 9 : 1;
+    int bx = lx & ~1, by = ly & ~1, v = 0;
+    for (int k = 0; k < 4; k++) { /* o mais aceso do bloco: traco fino nao some */
+        int c = luma(fg_raw(bx + (k & 1), by + (k >> 1)));
+        if (c > v) v = c;
+    }
+    if (s_page == PAGE_LABIRINTO) { /* parede de fora, que nao era desenhada */
+        int dx = bx - 116, dy = by - 116, d2 = dx * dx + dy * dy;
+        if (d2 >= 111 * 111 && d2 <= 114 * 114) v = 230;
+    }
+    if (v > 255) v = 255;
+    return rgb565(COR[i][0] * v / 255, COR[i][1] * v / 255, COR[i][2] * v / 255);
+}
+
 static uint16_t pixel_at(int lx, int ly) {
     if (lx < 0 || lx >= JQ_ART_W || ly < 0 || ly >= JQ_ART_W) return 0;
     if (s_page == PAGE_AOD) return aod_pixel(lx, ly);
+    if (s_page >= PAGE_BOLHA && s_page <= PAGE_DINO && s_page != PAGE_MENU)
+        return fg_styled(lx, ly);
     if (s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR) return game_pixel(lx, ly);
     if (care_scene_is_page(s_page)) return care_scene_pixel(lx, ly);
     if (s_page == PAGE_FIDGETS) return fg_face_pixel(lx, ly);
-    if (s_page == PAGE_MENU) return fg_menu_pixel(lx, ly);
+    if (s_page == PAGE_MENU) { /* menu colorido, uma cor por fidget (v10) */
+        static const uint8_t COR[12][3] = {
+            { 120, 214, 255 }, { 255, 190, 130 }, { 255, 200, 90 }, { 160, 232, 120 },
+            { 255, 160, 90 }, { 186, 160, 255 }, { 120, 232, 210 }, { 230, 230, 120 },
+            { 150, 200, 255 }, { 150, 240, 170 }, { 255, 122, 160 }, { 255, 248, 235 } };
+        int v = luma(fg_menu_pixel(lx, ly));
+        int i = (lx - 36) / 40 + 4 * ((ly - 24) / 58);
+        if (i < 0 || i > 11) i = 11;
+        if (v > 255) v = 255;
+        return rgb565(COR[i][0] * v / 255, COR[i][1] * v / 255, COR[i][2] * v / 255);
+    }
     if (s_page == PAGE_NEWTON) return fg_newton_pixel(lx, ly);
     if (s_page == PAGE_BOLHAS) return fg_freebubbles_pixel(lx, ly);
     if (s_page == PAGE_DINO) return fg_dino_pixel(lx, ly);

@@ -1,7 +1,7 @@
 # sp32-project — Juquinha na Pokébola (firmware ESP32-S3)
 
 Firmware customizado do Juquinha (assistente IA + bichinho virtual +
-fidgets de traço branco no preto) sobre o **SDK oficial Muse Gadgets
+fidgets 8-bit coloridos no preto) sobre o **SDK oficial Muse Gadgets
 da Meta** (`meta/muse-gadget-sdk`, Apache-2.0), para a placa
 Waveshare ESP32-S3-Touch-AMOLED-1.75 (tela redonda AMOLED 466×466).
 Desenvolvimento e validação no simulador desktop do SDK; o firmware
@@ -94,6 +94,19 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     ler. O balão fixo da arte saiu das cenas. Limite honesto: no
     simulador a legenda é de teste (scenario/`JQ_SIM_CAPTION`);
     resposta de verdade só prova com a placa pareada.
+11. **Fidgets 8-bit coloridos (v10, 27/12/2026)**: cada fidget ganha
+    cor própria em bloco 2×2 sobre o preto, menu direto (atalho abre o
+    menu de ícones, sem tela intermediária; último item é VOLTAR),
+    aba de voltar na borda esquerda, cortes corrigidos (zíper sobe,
+    Newton não sai do círculo, parede do labirinto desenhada) e o
+    Apertar mostra o Juquinha de verdade, com a bochecha amassando e
+    humor reagindo. Som dos fidgets ligado no alto-falante pelo
+    caminho de sons de app do SDK (`muse_voice_play_sound`, com
+    `CAPABILITIES_REGISTRY` ligado pelo `install_v3.sh`) e vibração
+    por evento (`jq_haptic.h`, motor no GPIO16 via transistor).
+    Limites: som e vibração só provam na placa; no simulador a
+    vibração registra com `JQ_SIM_HAPTIC=1`. A carinha idle saiu do
+    menu (virou VOLTAR); os outros 11 fidgets seguem funcionais.
 
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 

@@ -614,3 +614,30 @@ Screenshots reais 466×466: `sim-v9-balao-redonda` e
 `sim-v9-balao-escuta-redonda`. Limites: no simulador a legenda é de
 teste; a resposta de verdade (transcrição, tempo de chegada da
 legenda, leitura na tela redonda) só prova com a placa pareada.
+
+## Fidgets 8-bit coloridos, som e vibração (v10, 27/12/2026)
+
+Visual novo dos fidgets: o traço branco vira bloco 2×2 tingido na cor
+de cada fidget sobre o preto (`fg_styled`), menu colorido item a item
+e direto — o atalho de fidgets abre o menu de ícones sem passar pela
+carinha, e o último item do menu é VOLTAR (a carinha idle saiu do
+menu; os outros 11 fidgets seguem com física/gestos/sons intactos:
+zíper puxa, bolinha pega e arremessa com inércia, bolhas estouram).
+Voltar: swipe da borda esquerda ou toque na aba clarinha da borda.
+Cortes corrigidos: zíper deslocado pra cima (toque acompanha),
+Newton com ângulo limitado pra bola não sair do círculo, parede
+externa do labirinto desenhada. Apertar mostra o sprite do Juquinha
+grandão, bochecha amassando pra dentro e expressão pelo humor
+(neutro/feliz/sarcástico/puto). Som: na placa, o hook fraco toca no
+alto-falante via `muse_voice_play_sound` (sons de app do SDK; ele
+recusa sozinho enquanto o Muse ouve/fala) — exige
+`CAPABILITIES_REGISTRY`, que o `install_v3.sh` liga no Kconfig
+(patch `JUQUINHA_SOUND`). Vibração: `include/jq_haptic.h` mapeia
+evento → ms (tec 30, pop/apertar/quique/nota 45, tonto/puto 100,
+vitória 180), motor no GPIO16 via transistor (ver
+`docs/ligacao-sensor-vibracall.md` — nunca direto no GPIO), com
+trava anti-metralhadora entre pulsos. Teste em `tests/test_haptic.c`
+(10 suítes verdes). Screenshots reais 466×466:
+`sim-v10-{menu,bolinha,ziper,bolhas,apertar,newton}-redonda`.
+Limites: alto-falante, motor e GPIO só provam na placa de verdade;
+no simulador, `JQ_SIM_HAPTIC=1` registra "vibra N ms" no stderr.

@@ -540,7 +540,7 @@ int main(void) {
     ev = jq_newton_touch(&f, JQ_TOUCH_DOWN, (int)bx, (int)by, 5000);
     assert(ev & JQ_FG_CLICK && f.newton.dragging == 4);
     jq_newton_touch(&f, JQ_TOUCH_MOVE, 232, 90, 5100);
-    assert(f.newton.theta[4] > 0.4f);
+    assert(f.newton.theta[4] > 0.25f);
     jq_newton_touch(&f, JQ_TOUCH_UP, 232, 90, 5400);
     assert(f.newton.dragging == -1);
 
