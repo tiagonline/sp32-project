@@ -123,8 +123,10 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
 
 13. **Toque pra calar (28/12/2026, parceiro Claude)**: tocar na tela
     durante a resposta interrompe a fala (ou o pensando), fecha o
-    balão e volta pra Home, com dica "TOQUE PRA CALAR" abaixo do
-    balão. Na placa, o `install_v3.sh` liga o hook `juquinha_hush()`
+    balão e volta pra Home. A dica "TOQUE PRA CALAR" abaixo do
+    balão aparece só nos primeiros 4 s de cada turno (fade de
+    0,5 s) e some sozinha; o gesto vale o tempo todo. Na placa, o
+    `install_v3.sh` liga o hook `juquinha_hush()`
     num aperta-e-solta do botão de falar do SDK; o toque curto
     (<250 ms) é descartado como fala, então não abre gravação vazia.
     Legenda atrasada da resposta calada não reabre o balão. Roteiro

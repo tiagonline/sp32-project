@@ -708,8 +708,11 @@ real do SDK; conversa de verdade só prova com a placa pareada.
 Tocar na tela de resposta falando/pensando interrompe, fecha o
 balão/popup e volta pra Home; com a resposta já acabada (leitura do
 balão) ou em erro, o toque só fecha, sem mandar nada. Dica visual
-"TOQUE PRA CALAR" em pílula abaixo do balão, só falando/pensando.
-Lógica pura `jq_hush_decide()`/`jq_hush_next()` em
+"TOQUE PRA CALAR" em pílula abaixo do balão só nos primeiros 4 s
+de cada turno falando/pensando (pensando e falando contam juntos,
+fade de 0,5 s no fim; turno novo mostra de novo) — o gesto continua
+valendo depois que ela some. Lógica pura
+`jq_hush_decide()`/`jq_hush_next()`/`jq_hush_hint_alpha()` em
 `include/jq_status.h` (teste em `tests/test_status.c`); o renderer
 amarra no toque pra baixo (`juquinha_ui_touch` fase 0) e no clique
 (`juquinha_ui_tap`), sem carinho acidental nem disparo duplo.
@@ -722,8 +725,10 @@ que 250 ms (`HOLD_MS` em `muse_voice.c`) como fala, então não abre
 gravação vazia. Depois de calar, legenda atrasada é ignorada e o
 balão não reabre; a trava solta no próximo turno (ouvindo).
 Descanso e bateria da v11 do parceiro não entraram de novo: já
-existiam aqui (sono de bateria/cartel). Screenshot real 466×466:
-`sim-toque-pra-calar-redonda`. Roteiro de teste na placa:
+existiam aqui (sono de bateria/cartel). Screenshots reais 466×466:
+`sim-toque-pra-calar-redonda`, `sim-dica-calar-visivel-redonda`
+(falando a 1 s, dica presente) e `sim-dica-calar-sumiu-redonda`
+(mesma fala a 8 s, sem dica). Roteiro de teste na placa:
 `../docs/roteiro-de-teste.md`. Limite: interrupção real, tempo de
 reação e ausência de gravação vazia só provam na placa pareada
 (itens 5 e 6 do roteiro).

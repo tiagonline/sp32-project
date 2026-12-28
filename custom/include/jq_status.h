@@ -89,6 +89,24 @@ static inline int jq_hush_next(int hushed, jq_activity_t act) {
     return hushed;
 }
 
+/* Dica "TOQUE PRA CALAR": aparece no comeco de cada turno de
+ * resposta (pensando/falando) e some sozinha, pra nao poluir a tela
+ * durante resposta longa. O gesto continua valendo sem a dica.
+ * turn_secs e o tempo desde o inicio do turno (pensando e falando
+ * contam juntos; turno novo zera). Alpha 0..100, com fade no fim. */
+#define JQ_HUSH_HINT_S 4.0f
+#define JQ_HUSH_HINT_FADE_S 0.5f
+static inline int jq_hush_hint_alpha(jq_activity_t act, float turn_secs) {
+    if (act != JQ_ACT_FALANDO && act != JQ_ACT_PENSANDO) return 0;
+    if (turn_secs < 0.0f || turn_secs >= JQ_HUSH_HINT_S) return 0;
+    if (turn_secs <= JQ_HUSH_HINT_S - JQ_HUSH_HINT_FADE_S) return 100;
+    return (int)((JQ_HUSH_HINT_S - turn_secs)
+                 / JQ_HUSH_HINT_FADE_S * 100.0f);
+}
+static inline int jq_hush_hint_visible(jq_activity_t act, float turn_secs) {
+    return jq_hush_hint_alpha(act, turn_secs) > 0;
+}
+
 /* ---------- popup de dado grande ---------- */
 typedef struct {
     char label[24]; /* rotulo curto: "MONITOR S5", "HORARIO", "PRECO" */

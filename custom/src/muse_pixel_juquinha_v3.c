@@ -178,6 +178,8 @@ static char s_caption[40] = "PODE DEIXAR COMIGO";
 static jq_activity_t s_act = JQ_ACT_NONE;
 static float s_act_secs;
 static int s_act_forced;              /* JQ_SIM_ACTIVITY (screenshot) */
+static int s_hush_turn_active;        /* turno de resposta em andamento */
+static float s_hush_turn_start;       /* inicio dele (dica de 4 s) */
 static jq_popup_t s_popup;
 static float s_popup_until = -1.0f;   /* <0 = sem popup */
 static float s_last_interact;         /* ultimo toque/conversa (sono) */
@@ -632,6 +634,10 @@ static void ensure_init(void) {
           const char *colon = strchr(act, ':');
           s_act_secs = colon ? (float)atof(colon + 1) : 0.0f;
           s_act_forced = s_act != JQ_ACT_NONE;
+          if (s_act == JQ_ACT_FALANDO || s_act == JQ_ACT_PENSANDO) {
+              s_hush_turn_active = 1;
+              s_hush_turn_start = -s_act_secs; /* ja decorreu no turno */
+          }
       }
       const char *bat = getenv("JQ_SIM_BATTERY");
       if (bat) s_battery_pct = atoi(bat);
@@ -1172,6 +1178,19 @@ void muse_pixel_render(const muse_pose_t *p) {
               : p->mode == MUSE_MODE_ERROR ? JQ_ACT_ERRO : JQ_ACT_NONE;
         s_act_secs = p->mode_t;
     }
+    /* dica "TOQUE PRA CALAR": conta o turno inteiro (pensando e
+     * falando juntos, sem reaparecer na troca); fora de resposta
+     * zera, entao o proximo turno mostra a dica de novo. No
+     * simulador forcado, s_act_secs e o tempo ja decorrido. */
+    if (s_act == JQ_ACT_FALANDO || s_act == JQ_ACT_PENSANDO) {
+        if (!s_hush_turn_active) {
+            s_hush_turn_active = 1;
+            s_hush_turn_start = s_t - (s_act_forced ? s_act_secs
+                                                    : p->mode_t);
+        }
+    } else {
+        s_hush_turn_active = 0;
+    }
     /* bateria real do SDK (placa); JQ_SIM_BATTERY manda no simulador */
     if (!getenv("JQ_SIM_BATTERY")) {
         muse_power_t pw = muse_state_power();
@@ -1281,11 +1300,14 @@ void juquinha_set_caption(const char *utf8) {
 }
 
 
-/* Dica do toque pra calar: pilula logo abaixo do balao,
- * so enquanto fala/pensa. */
-static int hush_hint_overlay(int lx, int ly, uint16_t *out) {
+/* Dica do toque pra calar: pilula logo abaixo do balao, so nos
+ * primeiros segundos do turno (jq_hush_hint_alpha, com fade no
+ * fim). O gesto vale o tempo todo, com ou sem dica na tela. */
+static int hush_hint_overlay(int lx, int ly, uint16_t *out, int *alpha) {
     if (s_page != PAGE_RESPONDENDO) return 0;
-    if (s_act != JQ_ACT_FALANDO && s_act != JQ_ACT_PENSANDO) return 0;
+    *alpha = s_hush_turn_active
+           ? jq_hush_hint_alpha(s_act, s_t - s_hush_turn_start) : 0;
+    if (!*alpha) return 0;
     if (!in_rrect(lx, ly, 56, 94, 176, 113, 9)) return 0;
     *out = text_hit("TOQUE PRA CALAR", 116, 99, 2, lx, ly)
          ? rgb565(255, 248, 235) : rgb565(46, 34, 30);
@@ -3420,7 +3442,11 @@ static uint16_t pixel_at(int lx, int ly) {
         && (hit = back_overlay(lx, ly, &out))) return out;
     if (clima_overlay(lx, ly, &out)) return out;
     if (agenda_overlay(lx, ly, &out)) return out;
-    { uint16_t ho; if (hush_hint_overlay(lx, ly, &ho)) return ho; }
+    /* dica do toque pra calar entra com alpha (fade), entao e
+     * misturada sobre a cena mais abaixo, nao retorno direto */
+    uint16_t hush_out = 0;
+    int hush_alpha = 0;
+    int hush_hit = hush_hint_overlay(lx, ly, &hush_out, &hush_alpha);
     if ((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && balloon_overlay(lx, ly, &out))
         return out;
     if (activity_overlay(lx, ly, &out)) return out;
@@ -3455,6 +3481,7 @@ static uint16_t pixel_at(int lx, int ly) {
                 px = rgb565(255, 106, 138);
         }
     }
+    if (hush_hit) px = blend565(px, hush_out, hush_alpha);
     if ((hit = weather_overlay(lx, ly, &out))) px = blend565(px, out, 65);
     /* fade de volta do AOD */
     float fp = (s_t - s_home_fade_start) / 0.45f;

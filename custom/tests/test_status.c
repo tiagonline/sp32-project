@@ -86,6 +86,20 @@ int main(void) {
     assert(jq_hush_next(1, JQ_ACT_NONE) == 1);     /* legenda atrasada fora */
     assert(jq_hush_next(1, JQ_ACT_OUVINDO) == 0);  /* turno novo solta */
     assert(jq_hush_next(0, JQ_ACT_FALANDO) == 0);
+    /* dica do toque pra calar: so no comeco do turno, fade no fim;
+     * turno novo (tempo zerado) mostra de novo */
+    assert(jq_hush_hint_alpha(JQ_ACT_FALANDO, 0.0f) == 100);
+    assert(jq_hush_hint_alpha(JQ_ACT_PENSANDO, 2.0f) == 100);
+    assert(jq_hush_hint_alpha(JQ_ACT_FALANDO, 3.5f) == 100);
+    assert(jq_hush_hint_alpha(JQ_ACT_FALANDO, 3.75f) == 50);
+    assert(jq_hush_hint_visible(JQ_ACT_FALANDO, 3.9f));
+    assert(jq_hush_hint_alpha(JQ_ACT_FALANDO, 4.0f) == 0);
+    assert(!jq_hush_hint_visible(JQ_ACT_FALANDO, 8.0f));
+    assert(!jq_hush_hint_visible(JQ_ACT_PENSANDO, 30.0f));
+    assert(!jq_hush_hint_visible(JQ_ACT_OUVINDO, 0.0f));
+    assert(!jq_hush_hint_visible(JQ_ACT_ERRO, 0.0f));
+    assert(!jq_hush_hint_visible(JQ_ACT_NONE, 0.0f));
+    assert(!jq_hush_hint_visible(JQ_ACT_FALANDO, -1.0f));
     puts("test_status: OK");
     return 0;
 }
