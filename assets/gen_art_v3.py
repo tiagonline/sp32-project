@@ -42,28 +42,21 @@ PALETA = {
                   wall=(206, 196, 184), roof=(136, 70, 58), win=(255, 214, 130)),
 }
 
-def pomar_base(variant):
+def pomar_base(variant, ceu=None):
     """Pomar com serras em camadas; variant: dia | noite | chuva. Sem HUD."""
-    random.seed({"dia": 42, "noite": 43, "chuva": 44}[variant])
+    random.seed(42)
     p = PALETA[variant]
     img = Image.new("RGBA", (S(W), S(W)), (0, 0, 0, 255))
-    vgrad(img, p["sky"][0], p["sky"][1], 0, 140)
+    vgrad(img, *(ceu or p["sky"]), 0, 140)
     d = ImageDraw.Draw(img)
-    if variant == "dia":
-        glow(img, 164, 56, 40, (255, 232, 150), 170); d = ImageDraw.Draw(img)
-        blob(d, 164, 56, 14, 14, (255, 240, 168))
-        cloud(d, 128, 40, .62); cloud(d, 204, 82, .5); cloud(d, 118, 82, .38)
-    elif variant == "noite":
+    # sol, lua e nuvens sao do renderer (jq_sky.h), pra andarem com a hora
+    if variant == "noite":
+        estrelas = random.Random(43)
         for _ in range(110):
-            x, y = random.uniform(4, W - 4), random.uniform(4, 110)
-            r = random.choice((.45, .6, .6, 1.1))
+            x, y = estrelas.uniform(4, W - 4), estrelas.uniform(4, 110)
+            r = estrelas.choice((.45, .6, .6, 1.1))
             blob(d, x, y, r, r, (255, 248, 214))
-        glow(img, 164, 54, 34, (220, 225, 255), 110); d = ImageDraw.Draw(img)
-        blob(d, 164, 54, 14, 14, (250, 244, 208))
-        blob(d, 171, 49, 12, 12, (30, 32, 72))
-    else:
-        for cx, cy, s in ((56, 34, 1.2), (134, 30, 1.35), (206, 48, 1.1), (100, 62, .8), (178, 74, .7)):
-            cloud(d, cx, cy, s, col=(136, 148, 162), shade=(108, 120, 136))
+    random.seed(42)  # mesma geometria nas tres: a mistura nao duplica folha
     ridge(d, [(0, 108), (44, 88), (88, 112), (132, 84), (178, 110), (210, 94), (233, 104)], p["far"])
     ridge(d, [(0, 124), (52, 112), (104, 130), (160, 106), (233, 126)], p["mid"])
     ridge(d, [(0, 142), (60, 132), (120, 144), (188, 130), (233, 140)], p["near"])
@@ -212,6 +205,19 @@ def scene_luzes():
     heart(d, 177, 160, 5)
     return img
 
+def mascara_ceu():
+    """1 bit por pixel: onde o ceu aparece (o astro passa atras da serra)."""
+    a, b = (v2.finalize(pomar_base("dia", ceu=(c, c)), W).convert("RGB")
+            for c in ((255, 0, 255), (0, 255, 255)))
+    pa, pb = a.load(), b.load()
+    bits = bytearray((W * W + 7) // 8)
+    for y in range(W):
+        for x in range(W):
+            if sum(abs(i - j) for i, j in zip(pa[x, y], pb[x, y])) > 200:
+                k = y * W + x
+                bits[k >> 3] |= 1 << (k & 7)
+    return bits
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     scenes = {"home_dia": pomar_base("dia"), "home_noite": pomar_base("noite"),
@@ -240,6 +246,11 @@ def main():
         for name, bg in scenes.items():
             q = v2.quantize(v2.finalize(bg, W))
             v2.emit_indexed(f, f"jq_bg_{name}", q)
+        bits = mascara_ceu()
+        f.write("static const uint8_t jq_sky_mask[%d] = {\n" % len(bits))
+        for i in range(0, len(bits), 24):
+            f.write("    " + "".join("%d," % v for v in bits[i:i + 24]) + "\n")
+        f.write("};\n")
     print("ok: previews v3 + juquinha_art_v3.h")
 
 if __name__ == "__main__":

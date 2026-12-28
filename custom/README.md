@@ -754,3 +754,35 @@ Cor: verde normal, vermelho ≤20%, azul carregando; sem leitura
 (15%, vermelho) e `sim-aod-bateria-redonda`. Limite: percentual e
 carregamento reais só provam na placa; no simulador,
 `JQ_SIM_BATTERY=<pct>`.
+
+### Céu vivo contínuo (28/12/2026, parceiro Claude)
+
+Pacote `ceu-vivo.mbox` integrado (um hunk manual por causa do ícone
+de bateria que entrou depois da base dele). Comparado com uma versão
+simples feita aqui (só mistura de paleta por hora), a do parceiro
+ganhou: sol e lua andam em arco com a hora, alvorada/entardecer com
+alaranjado, nuvens passeando e chuva com começo/fim graduais.
+
+- `include/jq_sky.h`: `jq_sky_night()` (0 dia, 1 noite; 5h30–6h30
+  clareia, 17h30–19h escurece, smoothstep, sem salto por minuto),
+  `jq_sky_warm()` (alaranjado ~6h/18h), `jq_sky_body()` (arco do
+  sol 6h–18h e da lua 18h–6h) e `jq_sky_step_wet()` (chuva arma/
+  limpa em ~30 s; nuvens primeiro na chegada, chuva para primeiro
+  na saída). Teste em `tests/test_sky.c` — 12 suítes verdes.
+- Arte regenerada (`assets/gen_art_v3.py`): mesma geometria nas três
+  variantes (mistura não duplica folha), sol/lua/nuvens fora da arte
+  (são do renderer) e `jq_sky_mask` (1 bit/pixel) pra o astro
+  passar atrás da serra. `install_v3.sh` copia `jq_sky.h`.
+- Renderer: `bg_px()` mistura dia→chuva→noite + calor do
+  amanhecer/entardecer, desenha astro com halo, nuvens de tempo bom
+  e nuvens de chuva entrando/saindo pelos lados; gotas e vaga-lumes
+  em quantidade gradual. `JQ_SIM_ENV=dia|noite|chuva` continua
+  forçando cenário; sem forçar, a hora manda e a chuva vem do clima.
+- Screenshots reais 466×466: `sim-ceu-05h-redonda` (madrugada),
+  `sim-ceu-06h-redonda` (alvorada), `sim-ceu-12h-redonda` (sol
+  alto), `sim-ceu-18h-redonda` (entardecer) e
+  `sim-ceu-20h-redonda` (noite), com `JQ_SIM_TIME` e clima
+  desligado (`JQ_SIM_WEATHER_FILE=/dev/null`). GIFs do parceiro:
+  `dia_passando.gif` e `chuva_chegando_e_saindo.gif` no pacote.
+  Limite: passagem real da chuva e hora do relógio da placa só
+  provam com a placa pareada.

@@ -143,6 +143,18 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     bateria e item 13). Lógica pura `jq_battery_state()` em
     `jq_status.h`, com testes.
 
+15. **Céu vivo contínuo (28/12/2026, parceiro Claude)**: a hora
+    move o sol (6h–18h) e a lua (18h–6h) em arco pelo pomar,
+    alvorada 5h30–6h30 e entardecer 17h30–19h misturam dia/noite
+    com alaranjado por volta das 6h e das 18h, nuvens de tempo bom
+    passeiam e a chuva tem começo e fim (nuvens chegam primeiro,
+    gotas engrossam; na saída a chuva para antes das nuvens irem,
+    ~30 s cada passagem). Lógica pura em `jq_sky.h`
+    (`jq_sky_night/warm/body/step_wet`), teste `test_sky.c`
+    (12 suítes verdes). A arte do pomar foi regenerada sem sol/lua
+    baked e com máscara do céu (`jq_sky_mask`), pra o astro passar
+    atrás da serra. Screenshots `custom/sim-ceu-{05,06,12,18,20}h-redonda.png`.
+
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
 - **Jeito fácil (firmware oficial, sem compilar)**: web flasher

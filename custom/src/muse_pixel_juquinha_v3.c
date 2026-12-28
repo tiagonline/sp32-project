@@ -111,6 +111,7 @@
 #include "jq_save.h"
 #include "jq_caption.h"
 #include "jq_haptic.h"
+#include "jq_sky.h"
 #include "jq_status.h"
 #ifdef ESP_PLATFORM
 #include "driver/gpio.h"
@@ -340,6 +341,8 @@ static void weather_refresh(void) {
     s_wx_ok = jq_weather_cache_get(&s_wx_cache, now, &s_wx, &s_wx_stale);
 }
 
+static float s_night, s_wet = -1.0f; /* -1: ainda sem estado */
+static int s_raining;
 static void read_clock(void) {
     const char *e = getenv("JQ_SIM_TIME");
     if (e && strlen(e) >= 5) { s_hour = atoi(e); s_min = atoi(e + 3); return; }
@@ -360,18 +363,16 @@ static void read_date(void) {
         s_year = tm->tm_year + 1900; s_month = tm->tm_mon + 1; s_day = tm->tm_mday;
     }
 }
+/* So escolhe os alvos; a passagem de um pro outro e gradual. */
 static void pick_env(void) {
     weather_refresh(); /* clima carrega mesmo com cenario forcado */
     const char *e = getenv("JQ_SIM_ENV");
-    if (e) {
-        s_env = !strcmp(e, "noite") ? ENV_NOITE : !strcmp(e, "chuva") ? ENV_CHUVA : ENV_DIA;
-        return;
-    }
-    if (s_wx_ok && s_wx.raining) { s_env = ENV_CHUVA; return; }
-    if (s_wx_ok && s_wx.is_day >= 0) {
-        s_env = s_wx.is_day ? ENV_DIA : ENV_NOITE; return;
-    }
-    s_env = (s_hour >= 6 && s_hour < 18) ? ENV_DIA : ENV_NOITE;
+    s_raining = e ? !strcmp(e, "chuva") : s_wx_ok && s_wx.raining;
+    s_night = e && !strcmp(e, "noite") ? 1.0f
+            : e && !strcmp(e, "dia") ? 0.0f
+            : jq_sky_night((float)(s_hour * 60 + s_min));
+    if (s_wet < 0) s_wet = s_raining ? 1.0f : 0.0f;
+    s_env = jq_sky_rain(s_wet) > 0.3f ? ENV_CHUVA : s_night > 0.5f ? ENV_NOITE : ENV_DIA;
 }
 static void goto_page(int page) {
     if (page == PAGE_AOD && s_page != PAGE_AOD) s_aod_start = s_t;
@@ -1101,6 +1102,7 @@ void muse_pixel_render(const muse_pose_t *p) {
     if (dt_ms > 1000) dt_ms = 1000;
     s_last_t = p->t;
     read_clock(); read_date(); pick_env();
+    s_wet = jq_sky_step_wet(s_wet, s_raining, dt_ms);
     s_jq.hour = s_hour;
     if (p->mode != s_last_mode) {
         jq_activity_t act_new = p->mode == MUSE_MODE_LISTENING ? JQ_ACT_OUVINDO
@@ -1525,16 +1527,17 @@ static int back_overlay(int lx, int ly, uint16_t *out) {
 /* chuva animada / vaga-lumes da noite sobre o pomar */
 static int weather_overlay(int lx, int ly, uint16_t *out) {
     if (s_page != PAGE_HOME) return 0;
-    if (s_env == ENV_CHUVA) {
-        for (int i = 0; i < 70; i++) {
-            int x = (i * 37 + 11) % JQ_ART_W;
-            int y = (int)((i * 53 + s_t * 150.0f)) % 260 - 14;
-            if ((lx == x || lx == x + 1) && ly >= y && ly < y + 8) {
-                *out = rgb565(190, 220, 245); return 2;
-            }
+    float gotas = 70.0f * jq_sky_rain(s_wet); /* engrossa e afina aos poucos */
+    for (int i = 0; i < (int)(gotas + 0.99f); i++) {
+        int x = (i * 37 + 11) % JQ_ART_W;
+        int y = (int)((i * 53 + s_t * 150.0f)) % 260 - 14;
+        if ((lx == x || lx == x + 1) && ly >= y && ly < y + 8) {
+            *out = rgb565(190, 220, 245); return 2;
         }
-    } else if (s_env == ENV_NOITE) {
-        for (int i = 0; i < 14; i++) {
+    }
+    if (s_night > 0.6f && s_wet < 0.2f) { /* vagalumes surgem um a um */
+        int n = (int)(14.0f * jq_clamp01((s_night - 0.6f) / 0.4f));
+        for (int i = 0; i < n; i++) {
             int x = 20 + (i * 53) % 195 + (int)(6 * ((i % 3) - 1));
             int y = 120 + (i * 29) % 90;
             if (((int)(s_t * 1.5f) + i) % 4 != 0 && in_circle(lx, ly, x, y, 2)) {
@@ -1668,6 +1671,58 @@ static const uint16_t *bg_pal(void) {
     default: return s_env == ENV_NOITE ? jq_bg_home_noite_pal
                    : s_env == ENV_CHUVA ? jq_bg_home_chuva_pal : jq_bg_home_dia_pal;
     }
+}
+
+static int nuvem(int lx, int ly, int cx, int cy, int s) {
+    if (lx < cx - 2 * s || lx > cx + 2 * s || ly < cy - s || ly > cy + s) return 0;
+    return in_circle(lx, ly, cx, cy - s / 4, s) || in_circle(lx, ly, cx - s, cy + s / 4, s * 3 / 4)
+        || in_circle(lx, ly, cx + s, cy + s / 4, s * 3 / 4);
+}
+
+/* Cor do fundo. Na Home mistura dia/chuva/noite e desenha o ceu vivo. */
+static uint16_t bg_px(int lx, int ly) {
+    int k = ly * JQ_ART_W + lx;
+    const uint8_t *pix = bg_pix();
+    if (pix != jq_bg_home_dia && pix != jq_bg_home_noite && pix != jq_bg_home_chuva)
+        return bg_pal()[pix[k]];
+    float nuv = jq_sky_clouds(s_wet), min = (float)(s_hour * 60 + s_min);
+    float warm = jq_sky_warm(min) * (1.0f - nuv);
+    uint16_t c = jq_bg_home_dia_pal[jq_bg_home_dia[k]];
+    if (nuv > 0) c = blend565(c, jq_bg_home_chuva_pal[jq_bg_home_chuva[k]], (int)(100 * nuv));
+    if (s_night > 0) c = blend565(c, jq_bg_home_noite_pal[jq_bg_home_noite[k]], (int)(100 * s_night));
+    int ceu = (jq_sky_mask[k >> 3] >> (k & 7)) & 1;
+    if (warm > 0)
+        c = blend565(c, rgb565(255, 128, 72), (int)(warm * (ceu ? 15 + ly * 45 / 140 : 12)));
+    if (!ceu) return c;
+
+    int ax, ay, lua = jq_sky_body(min, &ax, &ay);
+    int luz = (int)(100 * (1.0f - nuv)); /* o astro some atras do tempo fechado */
+    if (luz > 0 && lx > ax - 32 && lx < ax + 32 && ly > ay - 32 && ly < ay + 32) {
+        if (in_circle(lx, ly, ax, ay, 13)) {
+            if (!lua || !in_circle(lx, ly, ax + 7, ay - 5, 12))
+                c = blend565(c, lua ? rgb565(250, 244, 208) : rgb565(255, 240, 168), luz);
+        } else if (!lua) {
+            if (in_circle(lx, ly, ax, ay, 20)) c = blend565(c, rgb565(255, 230, 150), luz * 45 / 100);
+            else if (in_circle(lx, ly, ax, ay, 30)) c = blend565(c, rgb565(255, 230, 150), luz * 18 / 100);
+        }
+    }
+    /* nuvens de tempo bom, passeando devagar */
+    for (int i = 0; i < 2; i++) {
+        int cx = (int)fmodf(s_t * (2.0f + i) + 130 * i + 90, 280.0f) - 24;
+        if (nuvem(lx, ly, cx, 46 + 30 * i, 9 - i * 2))
+            c = blend565(c, rgb565(255, 248, 235), (int)(80 * (1 - s_night * 0.7f)));
+    }
+    /* as de chuva entram pelos lados e saem do mesmo jeito */
+    static const short N[5][3] = { { 40, 30, 17 }, { 120, 24, 20 }, { 196, 40, 16 },
+                                   { 84, 60, 12 }, { 166, 70, 11 } };
+    for (int i = 0; nuv > 0 && i < 5; i++) {
+        int cx = N[i][0] + (int)((i & 1 ? 230.0f : -230.0f) * (1.0f - nuv));
+        if (nuvem(lx, ly, cx, N[i][1], N[i][2])) {
+            c = blend565(c, s_night > 0.5f ? rgb565(70, 78, 104) : rgb565(140, 152, 166), 90);
+            break;
+        }
+    }
+    return c;
 }
 
 /* AOD: preto, face recortada do sprite, relogio ambar, anti burn-in,
@@ -2698,7 +2753,7 @@ static int num_hit(int v, int cx, int y, int scale, int lx, int ly) {
 static uint16_t game_pixel(int lx, int ly) {
     const uint16_t WHITE = rgb565(255, 248, 235), DARK = rgb565(52, 44, 58),
                    GOLD = rgb565(255, 226, 140);
-    uint16_t bg = bg_pal()[bg_pix()[ly * JQ_ART_W + lx]];
+    uint16_t bg = bg_px(lx, ly);
     int quiz = s_page == PAGE_ESTUDAR;
     int over = quiz ? jq_quiz_done(&s_quiz) : jq_catch_done(&s_catch);
     if (quiz) bg = dim565(bg, 45);
@@ -3448,7 +3503,7 @@ static uint16_t pixel_at(int lx, int ly) {
         && (hit = clock_overlay(lx, ly, &out))) return out;
     if (s_page == PAGE_HOME && (hit = shortcut_overlay(lx, ly, &out))) {
         if (hit == 1) return out;
-        return blend565(bg_pal()[bg_pix()[ly * JQ_ART_W + lx]], out, 55);
+        return blend565(bg_px(lx, ly), out, 55);
     }
     if (s_page == PAGE_HOME && battery_overlay(lx, ly, 116, 31, &out))
         return out;
@@ -3481,7 +3536,7 @@ static uint16_t pixel_at(int lx, int ly) {
     if (s_page == PAGE_RESPONDENDO && !s_cap.n && caption_overlay(lx, ly, s_caption, &out)) return out;
     if (s_page == PAGE_ESCUTA && !s_cap.n && caption_overlay(lx, ly, "OUVINDO", &out)) return out;
     /* cena + sprite */
-    uint16_t px = bg_pal()[bg_pix()[ly * JQ_ART_W + lx]];
+    uint16_t px = bg_px(lx, ly);
     px = home_ambient(lx, ly, px);
     int dx = PLACE[s_page].x, dy;
     int span = JQ_DOG_W * PLACE[s_page].scale_pct / 100;
