@@ -38,13 +38,10 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
   `start_tts` em `sdk/esp32/components/muse/muse_chat_session.cpp`
   (decoder MP3, speaker e volume já prontos) ou chamada de voz ao vivo
   experimental `CONFIG_MUSE_REALTIME_VOICE` (full UI + PSRAM).
-- **Wake word "Hey Muse"**: opt-in, só compilando com
-  `MUSE_WAKEWORD=1 tools/muse/board.sh build s3n`; **não vem no web
-  flasher**. Modelo roda local (ExecuTorch + ESP-NN + TFLite Micro
-  microfrontend, componente `muse_wakeword`). Rodou comprovado em SenseCAP
-  Watcher e ESP32-S3-BOX-3 — **na 1.75 ainda não comprovado**, testar.
-  Com `MUSE_CALLS=1` junto, o wake abre chamada de voz ao vivo.
-  Escuta ativa gasta bateria (mic ligado com tela dormindo) — modo mesa.
+- **Sem palavra de ativação** (decisão de 27/12/2026): escuta ativa
+  gastaria bateria com o mic ligado o tempo todo, então o projeto usa
+  só push-to-talk — segurar o botão BOOT da 1.75 pra falar, soltar pra
+  enviar. O SDK até tem wake word opt-in, mas não compilamos com ela.
 - **Wi-Fi + pareamento Muse**: token SDK (`mgst_...`) de
   gadgets.muse.ai/settings/sdk-tokens; pareia no app Muse
   (Settings > Devices > Developer mode > Add Device).
@@ -71,9 +68,8 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
    (fechada, entreaberta, aberta, redonda ô/u).
 5. **AOD preto AMOLED**: só a face + relógio âmbar, brilho baixo,
    deslocamento anti burn-in, expressões por hora.
-6. **Wake word "Juquinha"**: o SDK traz "Hey Muse"; trocar a palavra
-   exige modelo novo no `muse_wakeword` — investigar custo/viabilidade;
-   plano B é usar "Hey Muse" no começo.
+6. **Escuta só no botão**: sem palavra de ativação, pra economizar
+   bateria — segurar o BOOT abre a tela de Escuta, soltar envia.
 7. **SD**: assets (cenários, sprites), MP3 no alto-falante/fio (fone
    Bluetooth não rola: ESP32-S3 é só BLE, sem A2DP), TamaPoke/Pokédex
    como firmware alternativo (um firmware por vez, troca regravando).
@@ -128,5 +124,6 @@ sp32-project/
   token é pessoal/não comercial, até 50 aparelhos.
 - Flash errado pode exigir recuperação pelo cabo (BOOT + RESET);
   reversível pro firmware de fábrica.
-- Wake word na 1.75 e palavra "Juquinha" não comprovados.
+- Push-to-talk, microfone e alto-falante ainda não comprovados na
+  placa de verdade (só simulador e SDK).
 - Bateria de 500 mAh: mesa na tomada é o uso principal; bolso é bônus.
