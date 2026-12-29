@@ -349,23 +349,17 @@ typedef enum {
 #define JQ_NAV_ITEM_X1 160
 #define JQ_NAV_ITEM_Y0 84
 #define JQ_NAV_ITEM_Y1 154
-#define JQ_NAV_VOLTAR_X0 78
-#define JQ_NAV_VOLTAR_X1 154
-#define JQ_NAV_VOLTAR_Y0 200
-#define JQ_NAV_VOLTAR_Y1 220
+/* Voltar do Menu: bolinha suave igual a do Cuidar (centro embaixo,
+ * so a setinha pra esquerda, sem escrito; pedido do Ti 29/12). */
+#define JQ_NAV_VOLTAR_CX 116
+#define JQ_NAV_VOLTAR_CY 212
+#define JQ_NAV_VOLTAR_R 12
+#define JQ_NAV_VOLTAR_HIT_R 18
 
 static inline int jq_nav_in_circle(int x, int y, int cx, int cy, int r) {
     int dx = x - cx, dy = y - cy;
     return dx * dx + dy * dy <= r * r;
 }
-static inline int jq_nav_in_rrect(int x, int y, int x0, int y0,
-                                  int x1, int y1, int r) {
-    if (x < x0 || x > x1 || y < y0 || y > y1) return 0;
-    int cx = x < x0 + r ? x0 + r : x > x1 - r ? x1 - r : x;
-    int cy = y < y0 + r ? y0 + r : y > y1 - r ? y1 - r : y;
-    return jq_nav_in_circle(x, y, cx, cy, r);
-}
-
 /* Toque na Home: bolinha pequena, area tocavel generosa em volta
  * (sem rotulo escrito embaixo, pedido do Ti). */
 static inline jq_nav_t jq_nav_home_hit(int x, int y) {
@@ -393,8 +387,8 @@ static inline jq_nav_t jq_nav_menu_hit(int x, int y) {
         if (dx >= -36 && dx <= 36 && dy >= 28 && dy <= 46)
             return ITEM[i]; /* rotulo tambem toca */
     }
-    if (jq_nav_in_rrect(x, y, JQ_NAV_VOLTAR_X0 - 4, JQ_NAV_VOLTAR_Y0 - 4,
-                        JQ_NAV_VOLTAR_X1 + 4, JQ_NAV_VOLTAR_Y1 + 4, 13))
+    if (jq_nav_in_circle(x, y, JQ_NAV_VOLTAR_CX, JQ_NAV_VOLTAR_CY,
+                         JQ_NAV_VOLTAR_HIT_R))
         return JQ_NAV_HOME;
     return JQ_NAV_NONE;
 }

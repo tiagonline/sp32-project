@@ -3904,13 +3904,10 @@ static uint16_t ui_nav_pixel(int hx, int hy) {
         px = ui_text(px, NAV_ITEMS[i].label, NAV_ITEMS[i].x, NAV_ITEMS[i].y + 31, 3, hx, hy);
     }
     px = ui_text(px, "MENU", 116, 22, 4, hx, hy);
-    float cx = (JQ_NAV_VOLTAR_X0 + JQ_NAV_VOLTAR_X1) * 0.5f;
-    float cy = (JQ_NAV_VOLTAR_Y0 + JQ_NAV_VOLTAR_Y1) * 0.5f;
-    float d = ui_box(fx - cx, fy - cy, 38, 10, 10);
-    px = ui_mix(px, rgb565(34, 28, 48), 0.72f * ui_cov(d));
-    px = ui_mix(px, rgb565(255, 248, 235), ui_cov(fabsf(d + 0.7f) - 0.6f));
-    px = ui_mix(px, 0xFFFF, ui_cov(ui_icon(JQI_VOLTAR, (fx - cx + 24) / 0.7f, (fy - cy) / 0.7f) * 0.7f));
-    return ui_text(px, "VOLTAR", (int)cx + 7, (int)cy - 4, 3, hx, hy);
+    /* voltar: bolinha suave igual a do Cuidar, so a setinha (Ti 29/12) */
+    static const uint8_t ROXO[3] = { 112, 98, 140 };
+    return ui_button(px, fx, fy, JQ_NAV_VOLTAR_CX, JQ_NAV_VOLTAR_CY,
+                     JQ_NAV_VOLTAR_R, ROXO, JQI_VOLTAR, 4);
 }
 
 /* Menu dos fidgets: mesmo ceu, escurecido, uma cor por brinquedo. */

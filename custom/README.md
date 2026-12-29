@@ -956,7 +956,10 @@ redondos Agenda/Luzes/Clima/Fidgets. Cuidar mostra botões em
 volta do Juca com anel de status da necessidade e posição do
 Juca corrigida. Fidgets ganham discos coloridos, uma cor por
 brinquedo, ícones antigos encolhidos dentro. Voltar de
-subpágina vira botão suave roxo com seta.
+subpágina vira botão suave roxo com seta; o Voltar do Menu
+também é essa bolinha (centro embaixo, só a setinha pra
+esquerda, sem escrito — pedido do Ti em 29/12/2026, no lugar
+da pílula "← VOLTAR"), com toque generoso ao redor.
 
 Ajustes na integração: temperatura do cenário preservada no céu
 novo do Menu (frio azulado/calor dourado/halo/serras; provado

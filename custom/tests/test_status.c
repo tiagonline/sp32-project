@@ -176,7 +176,9 @@ int main(void) {
     assert(jq_nav_menu_hit(160, 154) == JQ_NAV_FIDGETS);
     assert(jq_nav_menu_hit(72, 122) == JQ_NAV_AGENDA);  /* rotulo toca */
     assert(jq_nav_menu_hit(160, 192) == JQ_NAV_FIDGETS);/* rotulo toca */
-    assert(jq_nav_menu_hit(116, 210) == JQ_NAV_HOME);   /* voltar */
+    assert(jq_nav_menu_hit(116, 212) == JQ_NAV_HOME);   /* bolinha voltar */
+    assert(jq_nav_menu_hit(116, 228) == JQ_NAV_HOME);   /* toque generoso */
+    assert(jq_nav_menu_hit(84, 212) == JQ_NAV_NONE);    /* sem pilula larga */
     assert(jq_nav_menu_hit(116, 119) == JQ_NAV_NONE);   /* meio da grade */
     assert(jq_nav_back(1) == JQ_NAV_MENU);
     assert(jq_nav_back(0) == JQ_NAV_HOME);

@@ -236,7 +236,9 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     Cuidar mostra anel de status ao redor de cada ação e corrige
     a posição do Juca; fidgets ganham uma cor por brinquedo.
     Temperatura e nublado reais continuam tingindo/fechando o céu
-    do Menu, popup de dado fica por cima dos botões e a amostra
+    do Menu, cujo Voltar é bolinha suave igual à do Cuidar — só a
+    setinha pra esquerda, sem escrito (pedido do Ti em 29/12/2026).
+    Popup de dado fica por cima dos botões e a amostra
     por célula do SDK enxerga a camada nova. Lógica pura em
     `jq_ui.h`, asserts em `test_ui.c` (13 suítes verdes).
     Screenshots `custom/sim-menus-suaves-{home,menu-dia,menu-noite,cuidar,fidgets}-redonda.png`.
