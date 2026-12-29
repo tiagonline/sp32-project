@@ -145,6 +145,7 @@
 #include "jq_caption.h"
 #include "jq_haptic.h"
 #include "jq_sky.h"
+#include "jq_ui.h"
 #include "jq_status.h"
 #ifdef ESP_PLATFORM
 #include "driver/gpio.h"
@@ -224,15 +225,18 @@ static int s_usb, s_charge_done;      /* cabo plugado / carga terminou */
 static int s_charge_dismissed;        /* toque dispensou: so replugar volta */
 static int s_charge_forced;           /* JQ_SIM_PAGE=carregando/CHARGING */
 
+static int s_ui_page = -1;
+static float s_ui_t0, s_press_t = -10.0f;
+static int s_press_x, s_press_y;
+
 static const struct { int x, y, scale_pct; } PLACE[PAGE_COUNT] = {
     { 56, 76, 86 }, { 36, 76, 88 }, { 20, 78, 92 }, { 82, 160, 50 },
     { 88, 98, 80 }, { 6, 98, 80 }, { 0, 0, 100 }, { 0, 0, 100 },
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
-    { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 56, 62, 86 },
+    { 0, 0, 100 }, { 0, 0, 100 }, { 56, 62, 86 }, { 0, 0, 100 },
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
-    { 0, 0, 100 },
 };
 
 /* itens do Menu: mesmos icones vaga-lume que ficavam na Home,
@@ -307,7 +311,7 @@ static const char *glyph(char c) {
     case 'J': return "  #   #   # # #  # ";
     case 'K': return "# # # # ##  # # # #";
     case 'L': return "#   #   #   #   ###";
-    case 'M': return "# # ### ### # # # #";
+    case 'M': return "# # ### # # # # # #";
     case 'N': return "##  # # # # # # # #";
     case '?': return "##    #  #       # ";
     case '\'': return " #   #             ";
@@ -1165,6 +1169,14 @@ void juquinha_ui_motion(void) {
  * nao tiver acabado de acontecer (evita disparo duplo). */
 void juquinha_ui_tap(int sx, int sy) {
     ensure_init();
+    { /* botao tocado balanca */
+        int px = sx * JQ_ART_W / (s_size > 0 ? s_size : 466);
+        int py = sy * JQ_ART_W / (s_size > 0 ? s_size : 466);
+        for (int i = 0; i < 6 && s_page == PAGE_CUIDAR; i++)
+            if (abs(px - CARE[i].x) < 22 && abs(py - CARE[i].y) < 22) {
+                s_press_x = CARE[i].x; s_press_y = CARE[i].y; s_press_t = s_t;
+            }
+    }
     if (hush_reply()) return; /* clique na resposta cala (sem disparo duplo) */
     if (s_t - s_last_touch_up_t < 0.6f) return;
     juquinha_ui_touch(0, sx, sy);
@@ -1425,6 +1437,7 @@ void muse_pixel_render(const muse_pose_t *p) {
         s_dog = m == JQ_SQ_ANGRY ? D_PUTO : m == JQ_SQ_SQUEEZED ? D_SARCASTICO
               : m == JQ_SQ_HAPPY ? D_FELIZ : D_NEUTRO;
     }
+    if (s_page != s_ui_page) { s_ui_page = s_page; s_ui_t0 = s_t; } /* entrada */
     face_update(dt_ms);
 }
 
@@ -1749,159 +1762,9 @@ static uint16_t carregando_pixel(int lx, int ly) {
     return px;
 }
 
-/* Lua do AOD no canto da Home. */
-static int moon_overlay(int lx, int ly, uint16_t *out) {
-    if (!in_circle(lx, ly, MOON_X, MOON_Y, 12)) return 0;
-    int crescent = in_circle(lx, ly, MOON_X - 2, MOON_Y, 7)
-                && !in_circle(lx, ly, MOON_X + 3, MOON_Y - 3, 6);
-    *out = crescent ? rgb565(252, 244, 200) : rgb565(40, 44, 74);
-    return 1;
-}
 
-/* Home nova (desenho do Ti): duas bolinhas pequenas embaixo, mesmo
- * estilo vaga-lume dos icones — coracaozinho 8-bit (Cuidar) e Menu
- * ao lado, sem escrito embaixo. 1 = solido, 2 = brilho. */
-static int home_nav_overlay(int lx, int ly, uint16_t *out) {
-    if (moon_overlay(lx, ly, out)) return 1;
-    static const struct { int cx, cy; } BALL[2] = {
-        { JQ_NAV_CUIDAR_CX, JQ_NAV_CUIDAR_CY },
-        { JQ_NAV_MENU_CX, JQ_NAV_MENU_CY },
-    };
-    /* coracao 8-bit com lobulos e entalhe bem desenhados */
-    static const char *HEART[10] = {
-        ".##...##.", "####.####", "#########", "#########",
-        ".#######.", ".#######.", "..#####..", "..#####..",
-        "...###...", "....#...." };
-    for (int i = 0; i < 2; i++) {
-        int cx = BALL[i].cx, cy = BALL[i].cy;
-        int dx = lx - cx, dy = ly - cy;
-        /* sombrinha no chao do pomar, discreta */
-        if (!in_circle(lx, ly, cx, cy, JQ_NAV_BALL_R + 2)
-            && dx * dx * 25 + (dy - 15) * (dy - 15) * 225 <= 25 * 225) {
-            *out = rgb565(34, 74, 38); return 2;
-        }
-        int pulse = JQ_NAV_BALL_R + 2 + ((int)(s_t * 2) + i) % 2;
-        if (in_circle(lx, ly, cx, cy, pulse)
-            && !in_circle(lx, ly, cx, cy, JQ_NAV_BALL_R)) {
-            *out = rgb565(255, 226, 140); return 2; /* brilho vaga-lume */
-        }
-        if (in_circle(lx, ly, cx, cy, JQ_NAV_BALL_R)) {
-            int borda = !in_circle(lx, ly, cx, cy, JQ_NAV_BALL_R - 2);
-            int anel = !borda
-                    && !in_circle(lx, ly, cx, cy, JQ_NAV_BALL_R - 4);
-            /* miolo com luz de cima-esquerda, nada chapado */
-            uint16_t miolo = dx + dy < -10 ? rgb565(62, 52, 76)
-                           : dx + dy > 12 ? rgb565(28, 24, 40)
-                           : rgb565(42, 36, 56);
-            if (borda) { *out = rgb565(255, 220, 130); return 1; }
-            if (anel) { *out = rgb565(120, 92, 52); return 1; }
-            if (i == 0) { /* coracaozinho 8-bit rosa com brilho */
-                int hx = lx - (cx - 4), hy = ly - (cy - 6);
-                int glifo = hx >= 0 && hx < 9 && hy >= 0 && hy < 10
-                         && HEART[hy][hx] == '#';
-                int sombra = hx >= 1 && hx < 10 && hy >= 1 && hy < 11
-                          && HEART[hy - 1][hx - 1] == '#';
-                *out = (hx == 2 && hy == 1) ? rgb565(255, 214, 226)
-                     : glifo ? rgb565(255, 106, 138)
-                     : sombra ? rgb565(146, 52, 82) : miolo;
-            } else {      /* tres barrinhas douradas, pontas redondas */
-                int barra = -1;
-                if (ly >= cy - 6 && ly <= cy - 5) barra = cy - 6;
-                else if (ly >= cy - 1 && ly <= cy) barra = cy - 1;
-                else if (ly >= cy + 4 && ly <= cy + 5) barra = cy + 4;
-                int glifo = barra >= 0 && lx >= cx - 7 && lx <= cx + 7
-                         && !(abs(dx) == 7 && ly == barra);
-                *out = glifo ? (ly == barra ? rgb565(255, 232, 160)
-                                            : rgb565(242, 196, 92))
-                             : miolo;
-            }
-            return 1;
-        }
-    }
-    return 0;
-}
 
-/* Icone vaga-lume grande do Menu: circulo escuro, glifo dourado,
- * brilho pulsante em volta — os mesmos que ficavam na Home. */
-static int nav_icon_overlay(int i, int cx, int cy, int lx, int ly,
-                            uint16_t *out) {
-    int pulse = JQ_NAV_ITEM_R + 3 + ((int)(s_t * 2) + i) % 3;
-    if (in_circle(lx, ly, cx, cy, pulse)
-        && !in_circle(lx, ly, cx, cy, JQ_NAV_ITEM_R)) {
-        *out = rgb565(255, 226, 140); return 2; /* brilho: mistura */
-    }
-    if (!in_circle(lx, ly, cx, cy, JQ_NAV_ITEM_R)) return 0;
-    uint16_t bg = rgb565(38, 32, 48), fg = rgb565(255, 220, 130);
-    int dx = lx - cx, dy = ly - cy, icon = 0, detalhe = 0;
-    if (i == 0) {          /* agenda: calendario dourado, pontinhos escuros */
-        icon = in_rrect(lx, ly, cx - 14, cy - 13, cx + 14, cy + 14, 3);
-        detalhe = dy == -5 || ((dx + 9) % 9 == 0 && (dy == 2 || dy == 9)
-                               && dx >= -9 && dx <= 9)
-               || ((dx == -8 || dx == 8) && dy >= -16 && dy <= -11);
-        if ((dx == -8 || dx == 8) && dy >= -16 && dy <= -11) icon = 1;
-    } else if (i == 1) {   /* luzes: lampada */
-        icon = in_circle(lx, ly, cx, cy - 4, 12)
-            || (dx >= -5 && dx <= 5 && dy >= 9 && dy <= 11)
-            || (dx >= -4 && dx <= 4 && dy >= 14 && dy <= 16);
-    } else if (i == 2) {   /* clima: sol com raios */
-        int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
-        icon = in_circle(lx, ly, cx, cy, 9)
-            || (dx * dx + dy * dy >= 14 * 14 && dx * dx + dy * dy <= 20 * 20
-                && (adx <= 2 || ady <= 2 || (adx - ady <= 2 && ady - adx <= 2)));
-    } else {               /* fidgets: bolhinhas */
-        icon = (in_circle(lx, ly, cx - 9, cy - 9, 7) && !in_circle(lx, ly, cx - 9, cy - 9, 4))
-            || (in_circle(lx, ly, cx + 9, cy - 9, 7) && !in_circle(lx, ly, cx + 9, cy - 9, 4))
-            || (in_circle(lx, ly, cx - 9, cy + 9, 7) && !in_circle(lx, ly, cx - 9, cy + 9, 4))
-            || (in_circle(lx, ly, cx + 9, cy + 9, 7) && !in_circle(lx, ly, cx + 9, cy + 9, 4));
-    }
-    int borda = !in_circle(lx, ly, cx, cy, JQ_NAV_ITEM_R - 2);
-    *out = borda ? fg : detalhe ? bg : icon ? fg : bg;
-    return 1;
-}
 
-/* Tela Menu: titulo em pilula, grade 2x2, Voltar em pilula. */
-static int menu_overlay(int lx, int ly, uint16_t *out) {
-    if (in_rrect(lx, ly, 80, 13, 152, 35, 11)) {
-        int borda = !in_rrect(lx, ly, 82, 15, 150, 33, 9);
-        *out = borda ? rgb565(255, 248, 235)
-             : text_hit("MENU", 116, 19, 2, lx, ly)
-               ? rgb565(255, 248, 235) : rgb565(38, 32, 48);
-        return 1;
-    }
-    for (int i = 0; i < 4; i++) {
-        int hit = nav_icon_overlay(i, NAV_ITEMS[i].x, NAV_ITEMS[i].y,
-                                   lx, ly, out);
-        if (hit) return hit;
-        int lab = text_hit_outline(NAV_ITEMS[i].label, NAV_ITEMS[i].x,
-                                   NAV_ITEMS[i].y + 33, 2, lx, ly);
-        if (lab) {
-            *out = lab == 2 ? rgb565(255, 248, 235) : rgb565(38, 32, 48);
-            return 1;
-        }
-    }
-    if (in_rrect(lx, ly, JQ_NAV_VOLTAR_X0, JQ_NAV_VOLTAR_Y0,
-                 JQ_NAV_VOLTAR_X1, JQ_NAV_VOLTAR_Y1, 10)) {
-        int borda = !in_rrect(lx, ly, JQ_NAV_VOLTAR_X0 + 2, JQ_NAV_VOLTAR_Y0 + 2,
-                              JQ_NAV_VOLTAR_X1 - 2, JQ_NAV_VOLTAR_Y1 - 2, 8);
-        int seta = (ly >= 209 && ly <= 211 && lx >= 90 && lx <= 100)
-                || (lx - 90 >= 0 && lx - 90 <= 4
-                    && (ly - 210 < 0 ? 210 - ly : ly - 210) == lx - 90);
-        *out = borda ? rgb565(255, 248, 235)
-             : seta ? rgb565(255, 248, 235)
-             : text_hit("VOLTAR", 126, 205, 2, lx, ly)
-               ? rgb565(255, 248, 235) : rgb565(38, 32, 48);
-        return 1;
-    }
-    return 0;
-}
-static int back_overlay(int lx, int ly, uint16_t *out) {
-    if (!in_circle(lx, ly, BACK_X, BACK_Y, 12)) return 0;
-    int dx = lx - BACK_X, dy = ly - BACK_Y;
-    int arrow = (dy >= -1 && dy <= 1 && dx >= -5 && dx <= 5)
-             || (dx - (dy < 0 ? -dy : dy) >= -5 && dx - (dy < 0 ? -dy : dy) <= -4 && dy >= -4 && dy <= 4);
-    *out = arrow ? rgb565(255, 248, 235) : rgb565(52, 44, 58);
-    return 1;
-}
 /* chuva animada / vaga-lumes da noite sobre o pomar e a tela Clima */
 static int weather_overlay(int lx, int ly, uint16_t *out) {
     int clima_chuva = s_page == PAGE_CLIMA && clima_scene() == JQ_CLIMA_CHUVA;
@@ -2461,34 +2324,6 @@ static float fg_icon(int kind, int lx, int ly, int cx, int cy) {
     return a;
 }
 
-static uint16_t fg_menu_pixel(int lx, int ly) {
-    /* menu de icones: grade 4x3, circulo fino + icone */
-    static const char *const labels[12] = {
-        "BOLHA", "APERTAR", "SPINNER", "CATRACA",
-        "VIOLAO", "BOLINHA", "LABIRINTO", "ZIPER",
-        "NEWTON", "BOLHAS", "DINO", "VOLTAR" };
-    static const int kinds[12] = { 0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 0 }; /* VOLTAR: seta */
-    uint16_t px = 0;
-    for (int i = 0; i < 12; i++) {
-        int cx = FG_MENU[i].x, cy = FG_MENU[i].y;
-        int v = 255;
-        float a = fg_ring(lx, ly, cx, cy, 19, 0.9f);
-        if (a > 0) px = fg_ink(px, v, a);
-        if (i == 11) { /* seta de voltar */
-            int dx = lx - cx, dy = ly - cy, ay = dy < 0 ? -dy : dy;
-            if ((ay <= 1 && dx >= -8 && dx <= 9) || (ay <= 7 && dx - ay >= -9 && dx - ay <= -7))
-                px = gray565(v);
-        } else if (lx > cx - 26 && lx < cx + 26 && ly > cy - 26 && ly < cy + 26) {
-            a = fg_icon(kinds[i], lx, ly, cx, cy);
-            if (a > 0) px = fg_ink(px, v, a);
-        }
-        /* linha de baixo: rotulo puxado pra dentro do circulo */
-        int lx_c = cx + (cy > 150 ? (i % 4 == 0 ? 9 : i % 4 == 3 ? -9 : 0) : 0);
-        if (text_hit(labels[i], lx_c, cy + 25, 1, lx, ly)) px = gray565(v);
-    }
-    /* sem doguinho (Ti, 25/12): so os atalhos animados */
-    return px;
-}
 
 static uint16_t fg_bubble_pixel(int lx, int ly) {
     uint16_t px = 0;
@@ -3231,41 +3066,6 @@ static int face_overlay(int sx, int sy, uint16_t *out) {
 }
 
 static int care_overlay(int lx, int ly, uint16_t *out) {
-    const int *need[6] = { &s_jq.needs.satiety, &s_jq.needs.hygiene, &s_jq.needs.affection,
-                           &s_jq.needs.study, &s_jq.needs.health, &s_jq.needs.energy };
-    for (int i = 0; i < 6; i++) {
-        int cx = CARE[i].x, cy = CARE[i].y, dx = lx - cx, dy = ly - cy;
-        int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-        if (ax <= 16 && dy >= 17 && dy <= 21) { /* barrinha */
-            int v = *need[i], fill = dx + 16 <= 32 * v / 100;
-            *out = dy == 17 || dy == 21 || ax == 16 ? rgb565(40, 28, 30)
-                 : !fill ? rgb565(110, 96, 100)
-                 : v < 30 ? rgb565(236, 76, 70) : v < 60 ? rgb565(250, 186, 60) : rgb565(96, 200, 96);
-            return 1;
-        }
-        int lab = text_hit_outline(CARE[i].label, cx, cy + 24, 1, lx, ly);
-        if (lab) { *out = lab == 2 ? rgb565(255, 248, 235) : rgb565(52, 44, 58); return 1; }
-        if (ax > 15 || ay > 15 || ax + ay > 26) continue; /* botao quadradao 8-bit */
-        if (ax > 13 || ay > 13 || ax + ay > 23) { *out = rgb565(255, 226, 140); return 1; }
-        static const char *ICON[6][8] = {
-            { "........", "..####..", ".######.", "########", "........", "########", ".######.", "..####.." },
-            { "...#....", "..###...", "..###...", ".#####..", "####.##.", "####.##.", ".#####..", "..###..." },
-            { "..####..", ".#.##.#.", "##.##.##", "########", "########", "##.##.##", ".#.##.#.", "..####.." },
-            { "........", "###..###", "#..##..#", "#..##..#", "#..##..#", "#..##..#", "###..###", "...##..." },
-            { "..###...", "..###...", "########", "########", "########", "..###...", "..###...", "........" },
-            { "...###..", "..##....", ".###....", ".###....", ".###....", ".####.#.", "..#####.", "...###.." },
-        };
-        int gx = (dx + 12) / 3, gy = (dy + 12) / 3;
-        int on = dx >= -12 && dy >= -12 && gx < 8 && gy < 8 && ICON[i][gy][gx] == '#';
-        *out = on ? rgb565(255, 248, 235) : rgb565(52, 44, 58);
-        return 1;
-    }
-    if (in_circle(lx, ly, 116, 212, 12)) {
-        int dx = lx - 116, dy = ly - 212, ay = dy < 0 ? -dy : dy;
-        int arrow = (ay <= 1 && dx >= -5 && dx <= 5) || (dx - ay >= -5 && dx - ay <= -4 && ay <= 4);
-        *out = arrow ? rgb565(255, 248, 235) : rgb565(52, 44, 58);
-        return 1;
-    }
     /* reacao da ultima acao */
     float k = s_t - s_fx_start;
     if (s_fx >= 0 && k >= 0.0f && k < 2.5f) {
@@ -3961,6 +3761,216 @@ static uint16_t care_scene_pixel(int lx, int ly) {
     return px;
 }
 
+/* ---------- Botoes e menus em alta resolucao (jq_ui.h) ---------- */
+static uint16_t ui_mix(uint16_t a, uint16_t b, float k) {
+    return k <= 0 ? a : k >= 1 ? b : blend565(a, b, (int)(k * 100.0f + 0.5f));
+}
+
+/* Disco com sombra, degrade, brilho no topo, aro e icone branco. */
+static uint16_t ui_button(uint16_t px, float fx, float fy, float cx, float cy, float r,
+                          const uint8_t c[3], jq_icon_t icon, int ordem) {
+    float x = fx - cx, y = fy - cy;
+    if (x < -r - 7 || x > r + 7 || y < -r - 7 || y > r + 9) return px;
+    float s = ui_pop_in(s_t - s_ui_t0 - 0.05f * ordem);
+    if (fabsf(cx - s_press_x) < 2 && fabsf(cy - s_press_y) < 2) s *= ui_press(s_t - s_press_t);
+    if (s <= 0.02f) return px;
+    y -= 0.7f * sinf(s_t * 2.0f + ordem); /* flutua de leve */
+    x /= s; y /= s;
+    float sombra = ui_circle(x, y - 3.0f, r);
+    if (sombra < 4.0f) px = ui_mix(px, 0, 0.34f * ui_min(1.0f, (4.0f - sombra) / 5.0f));
+    float d = ui_circle(x, y, r);
+    if (d > 0.5f) return px;
+    float g = (y / r + 1.0f) * 0.5f; /* claro em cima, fundo embaixo */
+    uint16_t top = rgb565(c[0] + (255 - c[0]) * 35 / 100, c[1] + (255 - c[1]) * 35 / 100,
+                          c[2] + (255 - c[2]) * 35 / 100);
+    uint16_t corpo = ui_mix(top, rgb565(c[0] * 68 / 100, c[1] * 68 / 100, c[2] * 68 / 100), g);
+    float luz = ui_box(x, y + r * 0.52f, r * 0.52f, r * 0.24f, r * 0.24f);
+    corpo = ui_mix(corpo, 0xFFFF, 0.28f * ui_cov(luz));
+    corpo = ui_mix(corpo, rgb565(255, 248, 235), ui_cov(-(d + 1.6f))); /* aro */
+    float k = r * 0.62f / 10.0f, di = ui_icon(icon, x / k, y / k) * k;
+    corpo = ui_mix(corpo, rgb565(70, 40, 40), 0.35f * ui_cov(ui_icon(icon, x / k, (y - 1.2f) / k) * k));
+    corpo = ui_mix(corpo, rgb565(255, 252, 244), ui_cov(di));
+    return ui_mix(px, corpo, ui_cov(d));
+}
+
+/* Texto na resolucao real, com sombra. */
+static uint16_t ui_text(uint16_t px, const char *s, int cx, int y, int scale,
+                        int hx, int hy) {
+    if (text_hit(s, cx * 2, y * 2, scale, hx, hy)) return rgb565(255, 250, 240);
+    if (text_hit(s, cx * 2 + 2, y * 2 + 2, scale, hx, hy)) return ui_mix(px, 0, 0.6f);
+    return px;
+}
+
+/* Ceu do menu: cores por hora (interpoladas), astro, estrelas, serras, chuva. */
+static uint16_t ui_sky(float fx, float fy, int hx, int hy) {
+    static const short H[7] = { 0, 320, 370, 480, 960, 1085, 1170 };
+    static const uint8_t TOP[7][3] = { {14,18,52}, {26,28,70}, {92,96,168}, {70,150,232},
+                                       {66,140,224}, {96,86,160}, {18,22,60} };
+    static const uint8_t BOT[7][3] = { {52,48,100}, {88,70,128}, {255,158,120}, {188,226,255},
+                                       {200,226,250}, {255,140,92}, {60,50,104} };
+    float min = (float)(s_hour * 60 + s_min);
+    float nuv = jq_sky_clouds(s_wet);
+    if (s_wx_ok && s_wx.cond == JQ_WX_CLOUDY && nuv < 0.55f) nuv = 0.55f;
+    /* Sem cache estatico: o LVGL desenha faixas em paralelo e estado
+     * compartilhado aqui corrompia linhas/rotulos no simulador. */
+    int rgb[3];
+    {
+        int i = 6;
+        while (i > 0 && min < H[i]) i--;
+        int j = (i + 1) % 7;
+        float a = H[i], b = j ? H[j] : 1440.0f, k = (min - a) / (b - a);
+        float g = ui_max(0, ui_min(1, fy / 190.0f));
+        for (int n = 0; n < 3; n++) {
+            float t = TOP[i][n] + (TOP[j][n] - TOP[i][n]) * k;
+            float u = BOT[i][n] + (BOT[j][n] - BOT[i][n]) * k;
+            float v = t + (u - t) * g;
+            v += (120.0f * (1.0f - 0.6f * s_night) - v) * 0.62f * nuv; /* tempo fecha */
+            /* temperatura no cenario, igual Home: frio azulado, calor dourado */
+            static const float FRIO[3] = { 82, 122, 178 };
+            static const float QUENTE[3] = { 255, 172, 66 };
+            v += (FRIO[n] - v) * 0.30f * s_temp_cold;
+            v += (QUENTE[n] - v) * 0.15f * s_temp_heat;
+            rgb[n] = (int)v;
+        }
+    }
+    int c[3];
+    static const signed char BAYER[4] = { -3, 1, 3, -1 }; /* sem faixas no degrade */
+    int bayer = BAYER[(hx & 1) | ((hy & 1) << 1)];
+    for (int n = 0; n < 3; n++) {
+        /* dither na escala do passo RGB565 de cada canal (verde e mais fino) */
+        int w = rgb[n] + (n == 1 ? bayer / 2 : bayer);
+        c[n] = w < 0 ? 0 : w > 255 ? 255 : w;
+    }
+    uint16_t px = rgb565(c[0], c[1], c[2]);
+    if (s_night > 0.2f && fy < 130 && nuv < 0.6f) {
+        int gx = (int)(fx / 17), gy = (int)(fy / 17);
+        unsigned h = (unsigned)(gx * 73 + gy * 151) * 2654435761u;
+        float ex = gx * 17 + 3 + (h >> 8) % 11, ey = gy * 17 + 3 + (h >> 16) % 11;
+        if ((h & 3) == 0 && fabsf(fx - ex) < 1.5f && fabsf(fy - ey) < 1.5f)
+            px = ui_mix(px, rgb565(255, 248, 214),
+                        s_night * (0.55f + 0.45f * sinf(s_t * 2.2f + (h & 31))) * (1 - nuv)
+                        * ui_cov(ui_circle(fx - ex, fy - ey, 0.8f)));
+    }
+    int ax, ay, lua = jq_sky_body(min, &ax, &ay);
+    float x = fx - ax, y = fy - ay;
+    if (x > -40 && x < 40 && y > -40 && y < 40 && nuv < 1) {
+        float d = ui_circle(x, y, 11);
+        float halo_r = lua ? 26.0f : 26.0f + 8.0f * s_temp_heat;
+        float halo = 1.0f - ui_min(1, ui_max(0, d) / halo_r);
+        uint16_t cor = lua ? rgb565(236, 236, 255) : rgb565(255, 236, 160);
+        px = ui_mix(px, cor, halo * halo * (lua ? 0.55f : 0.55f + 0.20f * s_temp_heat)
+                    * (1 - nuv));
+        if (lua) d = ui_max(d, -ui_circle(x - 6, y + 4, 10));
+        px = ui_mix(px, lua ? rgb565(250, 246, 220) : rgb565(255, 246, 190), ui_cov(d) * (1 - nuv));
+    }
+    static const float NX[3] = { 10, 120, 200 }, NY[3] = { 52, 30, 78 };
+    for (int n = 0; n < 3; n++) { /* nuvens passando */
+        float cx = fmodf(NX[n] + s_t * (3.0f + n), 300.0f) - 34, dx = fx - cx, dy = fy - NY[n];
+        if (dx < -34 || dx > 34 || dy < -20 || dy > 14) continue;
+        float d = ui_min(ui_box(dx, dy - 3, 25, 7, 7), ui_min(ui_circle(dx + 8, dy, 10),
+                         ui_circle(dx - 6, dy + 3, 13)));
+        uint16_t cor = ui_mix(rgb565(255, 250, 244), rgb565(80, 88, 116), s_night * 0.8f);
+        cor = ui_mix(cor, rgb565(124, 134, 150), nuv * 0.8f);
+        px = ui_mix(px, cor, ui_cov(d) * (0.45f + 0.45f * nuv));
+    }
+    float serra1 = 168 + 10 * sinf(fx * 0.038f + 1.0f) + 4 * sinf(fx * 0.11f);
+    float serra2 = 192 + 9 * sinf(fx * 0.027f + 4.0f);
+    uint16_t serra1_cor = ui_mix(rgb565(104, 156, 150), rgb565(26, 44, 74), s_night);
+    uint16_t serra2_cor = ui_mix(rgb565(72, 150, 78), rgb565(16, 44, 46), s_night);
+    serra1_cor = ui_mix(serra1_cor, rgb565(82, 122, 178), 0.22f * s_temp_cold);
+    serra2_cor = ui_mix(serra2_cor, rgb565(82, 122, 178), 0.22f * s_temp_cold);
+    serra1_cor = ui_mix(serra1_cor, rgb565(255, 172, 66), 0.10f * s_temp_heat);
+    serra2_cor = ui_mix(serra2_cor, rgb565(255, 172, 66), 0.10f * s_temp_heat);
+    px = ui_mix(px, serra1_cor, ui_cov(serra1 - fy));
+    px = ui_mix(px, serra2_cor, ui_cov(serra2 - fy));
+    if (s_wet > 0.4f) { /* chuva */
+        int col = (int)(fx / 9);
+        float queda = fmodf(fy - s_t * 130.0f - col * 47 + 9000.0f, 46.0f);
+        if (fabsf(fx - col * 9 - 4) < 0.6f && queda < 8)
+            px = ui_mix(px, rgb565(200, 224, 245), 0.7f * jq_sky_rain(s_wet));
+    }
+    return px;
+}
+
+/* Menu geral: 2x2 + titulo + voltar. */
+static uint16_t ui_nav_pixel(int hx, int hy) {
+    float fx = hx * 0.5f, fy = hy * 0.5f;
+    static const uint8_t COR[4][3] = { {236,104,96}, {240,170,44}, {60,150,226}, {150,110,222} };
+    static const jq_icon_t IC[4] = { JQI_AGENDA, JQI_LUZ, JQI_SOL, JQI_BOLHAS };
+    uint16_t px = ui_sky(fx, fy, hx, hy);
+    for (int i = 0; i < 4; i++) {
+        px = ui_button(px, fx, fy, NAV_ITEMS[i].x, NAV_ITEMS[i].y, JQ_NAV_ITEM_R - 2,
+                       COR[i], IC[i], i);
+        px = ui_text(px, NAV_ITEMS[i].label, NAV_ITEMS[i].x, NAV_ITEMS[i].y + 31, 3, hx, hy);
+    }
+    px = ui_text(px, "MENU", 116, 22, 4, hx, hy);
+    float cx = (JQ_NAV_VOLTAR_X0 + JQ_NAV_VOLTAR_X1) * 0.5f;
+    float cy = (JQ_NAV_VOLTAR_Y0 + JQ_NAV_VOLTAR_Y1) * 0.5f;
+    float d = ui_box(fx - cx, fy - cy, 38, 10, 10);
+    px = ui_mix(px, rgb565(34, 28, 48), 0.72f * ui_cov(d));
+    px = ui_mix(px, rgb565(255, 248, 235), ui_cov(fabsf(d + 0.7f) - 0.6f));
+    px = ui_mix(px, 0xFFFF, ui_cov(ui_icon(JQI_VOLTAR, (fx - cx + 24) / 0.7f, (fy - cy) / 0.7f) * 0.7f));
+    return ui_text(px, "VOLTAR", (int)cx + 7, (int)cy - 4, 3, hx, hy);
+}
+
+/* Menu dos fidgets: mesmo ceu, escurecido, uma cor por brinquedo. */
+static uint16_t ui_fidgets_pixel(int lx, int ly, int hx, int hy) {
+    static const uint8_t COR[12][3] = {
+        { 40,150,226 }, { 236,128,70 }, { 222,156,30 }, { 84,176,70 },
+        { 214,104,48 }, { 136,104,220 }, { 36,168,150 }, { 168,160,36 },
+        { 70,128,214 }, { 46,170,112 }, { 226,80,128 }, { 96,88,112 } };
+    static const char *const LB[12] = { "BOLHA", "APERTAR", "SPINNER", "CATRACA", "VIOLAO",
+        "BOLINHA", "LABIRINTO", "ZIPER", "NEWTON", "BOLHAS", "DINO", "VOLTAR" };
+    static const int KIND[12] = { 0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 0 };
+    float fx = hx * 0.5f, fy = hy * 0.5f;
+    uint16_t px = ui_mix(ui_sky(fx, fy, hx, hy), rgb565(16, 12, 30), 0.52f);
+    for (int i = 0; i < 12; i++) {
+        int cx = FG_MENU[i].x, cy = FG_MENU[i].y;
+        if (lx < cx - 30 || lx > cx + 30 || ly < cy - 26 || ly > cy + 34) continue;
+        px = ui_button(px, fx, fy, cx, cy, 18, COR[i], i == 11 ? JQI_VOLTAR : JQI_NADA, i);
+        float s = ui_pop_in(s_t - s_ui_t0 - 0.05f * i);
+        if (i < 11 && s >= 0.99f) {
+            /* encolhe o desenho pra caber dentro do disco */
+            float yy = fy - 0.7f * sinf(s_t * 2.0f + i) - cy;
+            float a = fg_icon(KIND[i], cx + (int)lroundf((fx - cx) * 1.3f),
+                              cy + (int)lroundf(yy * 1.3f), cx, cy);
+            if (a > 0) px = ui_mix(px, 0xFFFF, a);
+        }
+        int lc = cx + (cy > 150 ? (i % 4 == 0 ? 9 : i % 4 == 3 ? -9 : 0) : 0);
+        px = ui_text(px, LB[i], lc, cy + 23, 2, hx, hy);
+    }
+    return px;
+}
+
+/* Cuidar: botao com anel mostrando o quanto falta. */
+static uint16_t ui_care(uint16_t px, int hx, int hy) {
+    static const uint8_t COR[6][3] = { {232,140,40}, {50,156,224}, {232,86,130},
+                                       {130,104,214}, {54,168,96}, {76,84,168} };
+    static const jq_icon_t IC[6] = { JQI_COMIDA, JQI_GOTA, JQI_BOLA, JQI_LIVRO, JQI_CRUZ, JQI_LUA };
+    const int need[6] = { s_jq.needs.satiety, s_jq.needs.hygiene, s_jq.needs.affection,
+                          s_jq.needs.study, s_jq.needs.health, s_jq.needs.energy };
+    float fx = hx * 0.5f, fy = hy * 0.5f;
+    for (int i = 0; i < 6; i++) {
+        float x = fx - CARE[i].x, y = fy - CARE[i].y;
+        if (x < -27 || x > 27 || y < -27 || y > 32) continue;
+        float s = ui_pop_in(s_t - s_ui_t0 - 0.05f * i);
+        float yy = y - 0.7f * sinf(s_t * 2.0f + i);
+        float anel = fabsf(ui_circle(x, yy, 19.5f * s)) - 1.7f;
+        if (anel < 0.5f && s > 0.5f) {
+            float volta = atan2f(x, -yy) / 6.2831853f; /* 0 no topo, horario */
+            if (volta < 0) volta += 1.0f;
+            int v = need[i];
+            uint16_t cor = volta * 100.0f > v ? rgb565(60, 48, 62)
+                         : v < 30 ? rgb565(244, 80, 74) : v < 60 ? rgb565(255, 196, 60)
+                                                                : rgb565(110, 224, 110);
+            px = ui_mix(px, cor, ui_cov(anel));
+        }
+        px = ui_button(px, fx, fy, CARE[i].x, CARE[i].y, 16.5f, COR[i], IC[i], i);
+        px = ui_text(px, CARE[i].label, CARE[i].x, CARE[i].y + 22, 2, hx, hy);
+    }
+    return px;
+}
+
 static uint16_t fg_raw(int lx, int ly) {
     switch (s_page) {
     case PAGE_BOLHA: return fg_bubble_pixel(lx, ly);
@@ -4004,35 +4014,18 @@ static uint16_t fg_styled(int lx, int ly) {
     return rgb565(COR[i][0] * v / 255, COR[i][1] * v / 255, COR[i][2] * v / 255);
 }
 
-static uint16_t pixel_at(int lx, int ly) {
+static uint16_t pixel_at(int lx, int ly, int hx, int hy) {
     if (lx < 0 || lx >= JQ_ART_W || ly < 0 || ly >= JQ_ART_W) return 0;
     if (s_page == PAGE_AOD) return aod_pixel(lx, ly);
     if (s_page == PAGE_SONO) return sono_pixel(lx, ly);
     if (s_page == PAGE_CARREGANDO) return carregando_pixel(lx, ly);
     { uint16_t po; if (popup_overlay(lx, ly, &po)) return po; }
-    if (s_page == PAGE_NAVEGACAO) { /* fundo igual ao de fora (ceu vivo) */
-        uint16_t px = home_ambient(lx, ly, bg_px(lx, ly));
-        uint16_t o; int hit = menu_overlay(lx, ly, &o);
-        if (hit == 1) return o;
-        if (hit == 2) px = blend565(px, o, 45); /* brilho vaga-lume */
-        if ((hit = weather_overlay(lx, ly, &o))) px = blend565(px, o, 65);
-        return px;
-    }
+    if (s_page == PAGE_NAVEGACAO) return ui_nav_pixel(hx, hy);
     if (s_page >= PAGE_BOLHA && s_page <= PAGE_DINO && s_page != PAGE_MENU)
         return fg_styled(lx, ly);
     if (s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR) return game_pixel(lx, ly);
     if (care_scene_is_page(s_page)) return care_scene_pixel(lx, ly);
-    if (s_page == PAGE_MENU) { /* menu colorido, uma cor por fidget (v10) */
-        static const uint8_t COR[12][3] = {
-            { 120, 214, 255 }, { 255, 190, 130 }, { 255, 200, 90 }, { 160, 232, 120 },
-            { 255, 160, 90 }, { 186, 160, 255 }, { 120, 232, 210 }, { 230, 230, 120 },
-            { 150, 200, 255 }, { 150, 240, 170 }, { 255, 122, 160 }, { 255, 248, 235 } };
-        int v = luma(fg_menu_pixel(lx, ly));
-        int i = (lx - 36) / 40 + 4 * ((ly - 24) / 58);
-        if (i < 0 || i > 11) i = 11;
-        if (v > 255) v = 255;
-        return rgb565(COR[i][0] * v / 255, COR[i][1] * v / 255, COR[i][2] * v / 255);
-    }
+    if (s_page == PAGE_MENU) return ui_fidgets_pixel(lx, ly, hx, hy);
     if (s_page == PAGE_NEWTON) return fg_newton_pixel(lx, ly);
     if (s_page == PAGE_BOLHAS) return fg_freebubbles_pixel(lx, ly);
     if (s_page == PAGE_DINO) return fg_dino_pixel(lx, ly);
@@ -4050,16 +4043,9 @@ static uint16_t pixel_at(int lx, int ly) {
     if (s_page != PAGE_CLIMA && s_page != PAGE_AGENDA
         && !((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && s_cap.n)
         && (hit = clock_overlay(lx, ly, &out))) return out;
-    if (s_page == PAGE_HOME && (hit = home_nav_overlay(lx, ly, &out))) {
-        if (hit == 1) return out;
-        return blend565(bg_px(lx, ly), out, 55);
-    }
     if (s_page == PAGE_HOME && battery_overlay(lx, ly, 116, 31, &out))
         return out;
     if (s_page == PAGE_CUIDAR && care_overlay(lx, ly, &out)) return out;
-    if (s_page != PAGE_HOME && s_page != PAGE_CUIDAR
-        && !((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && s_cap.n)
-        && (hit = back_overlay(lx, ly, &out))) return out;
     if (clima_overlay(lx, ly, &out)) return out;
     if (agenda_overlay(lx, ly, &out)) return out;
     /* dica do toque pra calar entra com alpha (fade), entao e
@@ -4113,9 +4099,37 @@ static uint16_t pixel_at(int lx, int ly) {
     return px;
 }
 
+static uint16_t ui_layer(uint16_t px, int hx, int hy);
 uint16_t muse_pixel_cell_rgb565(int x, int y) {
     ensure_init();
-    return pixel_at((x * 2 + 1) * JQ_ART_W / 128, (y * 2 + 1) * JQ_ART_W / 128);
+    int lx = (x * 2 + 1) * JQ_ART_W / 128;
+    int ly = (y * 2 + 1) * JQ_ART_W / 128;
+    int hx = lx * 2 > 465 ? 465 : lx * 2;
+    int hy = ly * 2 > 465 ? 465 : ly * 2;
+    uint16_t px = ui_layer(pixel_at(lx, ly, hx, hy), hx, hy);
+    return px;
+}
+
+static uint16_t ui_layer(uint16_t px, int hx, int hy) {
+    if (s_popup_until > s_t) return px; /* popup de dado por cima */
+    float fx = hx * 0.5f, fy = hy * 0.5f;
+    static const uint8_t ROXO[3] = { 112, 98, 140 };
+    if (s_page == PAGE_HOME) {
+        static const uint8_t ROSA[3] = { 232, 86, 130 }, OURO[3] = { 226, 156, 46 },
+                             NOITE[3] = { 76, 84, 168 };
+        px = ui_button(px, fx, fy, JQ_NAV_CUIDAR_CX, JQ_NAV_CUIDAR_CY, 15, ROSA, JQI_CORACAO, 0);
+        px = ui_button(px, fx, fy, JQ_NAV_MENU_CX, JQ_NAV_MENU_CY, 15, OURO, JQI_MENU, 1);
+        return ui_button(px, fx, fy, MOON_X, MOON_Y, 12, NOITE, JQI_LUA, 2);
+    }
+    if (s_page == PAGE_CUIDAR)
+        return ui_button(ui_care(px, hx, hy), fx, fy, 116, 212, 12, ROXO, JQI_VOLTAR, 6);
+    int sem_voltar = s_page == PAGE_NAVEGACAO || s_page == PAGE_MENU || s_page == PAGE_AOD
+        || s_page == PAGE_SONO || s_page == PAGE_CARREGANDO || s_page == PAGE_BRINCAR
+        || s_page == PAGE_ESTUDAR || care_scene_is_page(s_page)
+        || (s_page >= PAGE_BOLHA && s_page <= PAGE_DINO)
+        || ((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && s_cap.n);
+    if (!sem_voltar) px = ui_button(px, fx, fy, BACK_X, BACK_Y, 12, ROXO, JQI_VOLTAR, 0);
+    return px;
 }
 
 void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int y1) {
@@ -4123,7 +4137,10 @@ void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int 
     int size = s_size > 0 ? s_size : 466;
     for (int y = y0; y <= y1; y++, dst += stride_px) {
         int ly = y * JQ_ART_W / size;
-        for (int x = x0; x <= x1; x++)
-            dst[x - x0] = pixel_at(x * JQ_ART_W / size, ly);
+        for (int x = x0; x <= x1; x++) {
+            int hx = x * 466 / size; if (hx > 465) hx = 465; if (hx < 0) hx = 0;
+            int hy = y * 466 / size; if (hy > 465) hy = 465; if (hy < 0) hy = 0;
+            dst[x - x0] = ui_layer(pixel_at(x * JQ_ART_W / size, ly, hx, hy), hx, hy);
+        }
     }
 }

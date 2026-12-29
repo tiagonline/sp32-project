@@ -940,3 +940,43 @@ verdes, `install_v3.sh` e build do simulador OK. Screenshots reais
 `sim-temp-menu-38-redonda` provando o Menu tingido com ícones
 legíveis. Sem commit, junto do pacote navegação + clima variando.
 Limite: temperatura real do Open-Meteo só prova na placa pareada.
+
+
+### Menus suaves do Claude (29/12/2026, pedido do Ti)
+
+Pacote do parceiro integrado como os menus oficiais: botões e
+ícones suaves em alta resolução por distância com sinal
+(`include/jq_ui.h`, lógica pura de entrada `ui_pop_in` e toque
+`ui_press`, asserts em `tests/test_ui.c` — 13 suítes verdes).
+Home mantém o pomar original e troca as bolinhas por botões
+coloridos coração rosa/menu dourado/luinha azul. Menu ganha céu
+próprio por hora (gradiente interpolado com dither na escala
+RGB565, astro, estrelas, nuvens, serras e chuva) e botões
+redondos Agenda/Luzes/Clima/Fidgets. Cuidar mostra botões em
+volta do Juca com anel de status da necessidade e posição do
+Juca corrigida. Fidgets ganham discos coloridos, uma cor por
+brinquedo, ícones antigos encolhidos dentro. Voltar de
+subpágina vira botão suave roxo com seta.
+
+Ajustes na integração: temperatura do cenário preservada no céu
+novo do Menu (frio azulado/calor dourado/halo/serras; provado
+8 °C × 38 °C com 175.851 pixels diferentes), nublado real fecha
+o céu do Menu, popup de dado desenha por cima dos botões,
+amostra por célula do SDK aplica a camada suave e a coordenada
+do pixel real (`hx,hy`) passou a ser parâmetro explícito — o
+pacote guardava em globais e o LVGL desenha faixas em paralelo
+(2 draw units), o que corrompia linhas e rótulos do Menu.
+Sem forçar redesenho cheio: no simulador o Menu invalida cerca
+de 2,72 milhões de pixels em 2 s a 25 Hz.
+
+Screenshots reais 466×466 com máscara redonda, conferidos contra
+a grade do parceiro: `sim-menus-suaves-home-redonda`,
+`sim-menus-suaves-menu-dia-redonda`,
+`sim-menus-suaves-menu-noite-redonda`,
+`sim-menus-suaves-cuidar-redonda` e
+`sim-menus-suaves-fidgets-redonda`. `install_v3.sh` copia
+`jq_ui.h`; build do simulador OK. Limites: FPS real no ESP32-S3,
+toque e céu/temperatura reais só provam na placa pareada;
+animação de apertar quase não aparece no fluxo normal porque a
+navegação acontece já no toque pra baixo (entrada e flutuação
+funcionam).

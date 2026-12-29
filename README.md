@@ -227,6 +227,23 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     12h) e `sim-temp-menu-38-redonda.png` (`JQ_SIM_TEMP=<°C>`).
     Limite: temperatura real só prova na placa pareada.
 
+20. **Menus suaves do Claude (29/12/2026, pedido do Ti)**: os
+    menus novos viram os oficiais. Botões e ícones redondos
+    coloridos em alta resolução (distância com sinal, degradê,
+    brilho, sombra e aro) na Home, Menu, Cuidar e Fidgets, com
+    entrada em leve pulo e flutuação. Menu ganha céu próprio por
+    hora (gradiente, sol/lua, estrelas, nuvens, serras e chuva);
+    Cuidar mostra anel de status ao redor de cada ação e corrige
+    a posição do Juca; fidgets ganham uma cor por brinquedo.
+    Temperatura e nublado reais continuam tingindo/fechando o céu
+    do Menu, popup de dado fica por cima dos botões e a amostra
+    por célula do SDK enxerga a camada nova. Lógica pura em
+    `jq_ui.h`, asserts em `test_ui.c` (13 suítes verdes).
+    Screenshots `custom/sim-menus-suaves-{home,menu-dia,menu-noite,cuidar,fidgets}-redonda.png`.
+    Limites: FPS e resposta ao toque na placa só provam com
+    hardware; animação de apertar quase não aparece no fluxo
+    normal porque a navegação já acontece no toque pra baixo.
+
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
 - **Jeito fácil (firmware oficial, sem compilar)**: web flasher
