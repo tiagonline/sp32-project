@@ -833,3 +833,110 @@ override de página) também caiu na tela. Limite honesto: o toque
 de cenário do simulador não chega ao renderer (nem na tela de
 sono), então dispensar pelo toque, detecção real do cabo e
 percentual de verdade só provam na placa pareada.
+
+### Tela Clima por condição (28/12/2026, pedido do Ti)
+
+A tela Clima deixou de ser arte fixa: varia com a condição real do
+Open-Meteo (`s_wx.cond/raining/is_day`, que já existiam). Seleção
+pura `jq_clima_scene()` em `include/jq_sky.h` (+ asserts em
+`tests/test_sky.c`): chuva/tempestade manda mesmo à noite; depois
+noite (`is_day=0`, ou relógio via `jq_sky_night` se `is_day`
+faltar); nublado/nevoa de dia; resto (limpo/desconhecido de dia) é
+sol. Sem dado válido devolve -1 e a tela mantém o comportamento
+atual: arte base + "SEM REDE / TENTANDO" na plaquinha.
+
+Variantes (renderer tinge a arte base e desenha o céu por cima;
+plaquinha de dados e título não tingem nem recebem céu, pra
+legibilidade em todas):
+
+- **Sol**: tingimento quente leve, solzão com raios e nuvenzinhas
+  brancas, Juca de óculos de sol (lentes com brilho diagonal).
+- **Nublado**: cena cinzenta azulada, nuvenzonas claras cobrindo o
+  sol da arte.
+- **Chuva**: cena escura azulada, nuvens carregadas, gotas animadas
+  (mesmo motor da Home, sem cair sobre a plaquinha nem debaixo do
+  guarda-chuva) e guarda-chuva aberto vermelho/amarelo sobre o Juca.
+- **Noite**: cena azul-marinho, lua crescente no lugar do sol e
+  estrelas piscando no céu.
+
+Override determinístico pra screenshot:
+`JQ_SIM_PAGE=clima JQ_SIM_CLIMA=sol|nublado|chuva|noite` força a
+variante com dado de exemplo (temp/condição/umidade/vento) e não
+busca rede. Screenshots reais 466×466 com máscara redonda:
+`sim-clima-sol-redonda`, `sim-clima-nublado-redonda`,
+`sim-clima-chuva-redonda` e `sim-clima-noite-redonda`. 12 suítes
+verdes, `install_v3.sh` e build do simulador OK. Limite: dado real
+do Open-Meteo só prova na placa pareada (no simulador é exemplo ou
+`JQ_SIM_WEATHER_FILE`).
+
+### Navegação Home/Menu (28/12/2026, desenho do Ti)
+
+Home limpa sobre a arte original do pomar céu vivo intacta
+(`jq_bg_home_*` + céu vivo, sem fundo refeito): saíram os 4
+atalhos de baixo e o coraçãozinho lateral; entraram **duas
+bolinhas pequenas embaixo**, mesmo estilo vaga-lume dos ícones —
+coração 8-bit rosa pequeno (Cuidar) e Menu (três barrinhas
+douradas) ao lado, sem escrito embaixo, brilho pulsante; área
+tocável continua generosa.
+Botão CUIDAR grande rosa foi desenhado, rejeitado pelo Ti
+("ficou feio esse tbm") e trocado pelas bolinhas.
+
+Tela Menu nova (`PAGE_NAVEGACAO`): fundo igual ao de fora (mesmo
+`bg_px` da Home — céu vivo, ambiente, chuva e vaga-lumes) e os
+mesmos ícones vaga-lume Agenda/Luzes/Clima/Fidgets, maiores, em
+grade 2×2, título MENU e Voltar em pílula escura. Comportamento:
+Cuidar → Cuidar; Menu → Menu; item → Agenda/Luzes/Clima/menu de
+fidgets; Voltar/swipe → Home. Voltar de subpágina (seta, swipe
+da borda ou VOLTAR do menu de fidgets) retorna ao Menu quando
+veio dele (`s_from_menu`), senão pra Home. Carinho tocando o
+Juquinha, luinha AOD, conversa interrompendo, toque pra calar,
+cartel/popup/caras, bateria, sono e carregamento (os dois também
+a partir do Menu, tela calma/elegível) intactos.
+
+Lógica pura em `include/jq_status.h` (`jq_nav_home_hit`,
+`jq_nav_menu_hit`, `jq_nav_back` + geometria `JQ_NAV_*`
+compartilhada entre desenho e toque; áreas tocáveis generosas
+mesmo com bolinha pequena) com asserts em `tests/test_status.c`.
+Overrides: `JQ_SIM_PAGE=home|menu` (menu = navegação nova;
+`fidgets` continua o menu de ícones dos fidgets). Screenshots
+reais 466×466 com máscara redonda, conferidos contra os mockups
+e contra a Home original (cenário idêntico): `sim-home-nav-redonda`
+(duas bolinhas) e `sim-menu-nav-redonda`. 12 suítes verdes,
+`install_v3.sh` e build do simulador OK. Entra no mesmo pacote
+da tela Clima por condição, ainda sem commit.
+
+### Temperatura no cenário Home/Menu (29/12/2026, pedido do Ti)
+
+Antes a temperatura não mudava nada fora da plaquinha da tela
+Clima (provado: Menu às 12h com 8 °C e 38 °C saía pixel a pixel
+idêntico). Agora Home e Menu — mesmo `bg_px` — mudam gradual com
+`s_wx.temp_c` do Open-Meteo:
+
+- **Frio**: fator `jq_temp_cold()` cheio a ≤8 °C, some aos 18 °C
+  (smoothstep). Cenário tinge azulado (até ~23% de mistura já
+  combinada com hora/chuva), Juca da Home solta fumacinha de
+  respiração dos lados do focinho e treme 1 px de leve. Sem neve
+  inventada em Contagem.
+- **Agradável (18–28 °C)**: nenhum efeito, cenário normal.
+- **Calor**: fator `jq_temp_heat()` nasce depois dos 28 °C e fica
+  cheio aos ≥35 °C. Cenário tinge dourado, halo do sol cresce e
+  fortalece, Juca suando (2–3 gotinhas caindo) e de língua pra
+  fora balançando acima de ~31 °C.
+- **Combinação** (`jq_temp_effect()`, pura em `include/jq_sky.h`):
+  chuva atenua frio e calor, noite atenua o calor (×0,25) e
+  reforça o frio (×1,0 contra ×0,78 de dia). Sem dado válido os
+  fatores são zero — comportamento anterior intacto. Ícones do
+  Menu, bolinhas, relógio e plaquinha não tingem (overlay depois
+  do fundo), legibilidade preservada. Tela Clima não regrediu.
+
+Override determinístico: `JQ_SIM_TEMP=<°C>` força a temperatura
+(sem rede, com `JQ_SIM_WEATHER_FILE=/dev/null`). Asserts novos em
+`tests/test_sky.c` (âncoras, faixa agradável, sem salto por grau,
+frio/calor nunca juntos, atenuações e sem-dado) — 12 suítes
+verdes, `install_v3.sh` e build do simulador OK. Screenshots reais
+466×466 com máscara redonda, mesmo horário (12h) pra comparar:
+`sim-temp-8-redonda` (azulado + fumacinha), `sim-temp-24-redonda`
+(normal) e `sim-temp-38-redonda` (dourado + suor + língua), mais
+`sim-temp-menu-38-redonda` provando o Menu tingido com ícones
+legíveis. Sem commit, junto do pacote navegação + clima variando.
+Limite: temperatura real do Open-Meteo só prova na placa pareada.

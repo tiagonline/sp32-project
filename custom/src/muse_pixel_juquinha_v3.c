@@ -3,8 +3,12 @@
  *   estaticas), chuva e vaga-lumes animados por codigo.
  * - Relogio/legenda REAIS em overlay desenhado por codigo (fonte pixel 3x5):
  *   hora do sistema (simulador: relogio do host; placa: RTC/NTP depois).
- * - Navegacao por ATALHOS tocaveis vaga-lume na Home (Agenda/Luzes/Clima),
- *   voltar no canto das subpaginas, lua = AOD. Swipe vertical vira reserva.
+ * - Navegacao (28/12/2026, desenho do Ti): Home limpa com duas
+ *   bolinhas embaixo (coracao 8-bit = Cuidar, Menu ao lado);
+ *   Menu com fundo igual ao
+ *   da Home e os mesmos icones vaga-lume maiores (Agenda/Luzes/
+ *   Clima/Fidgets). Voltar de subpagina retorna ao Menu se veio
+ *   dele. Lua = AOD. Swipe vertical vira reserva.
  * - AOD: preto AMOLED, so a face + relogio ambar, expressao por emocao/hora,
  *   anti burn-in do nucleo, transicao fade+zoom ao acionar. No simulador:
  *   tecla S (sleep) ou F7 (off) entra no AOD; toque/clique sai. Na placa:
@@ -110,6 +114,22 @@
  * sai; a 100% no cabo fica ate toque/desplugar.
  *   JQ_SIM_PAGE=carregando JQ_SIM_BATTERY=70 (carregando forcado)
  *   JQ_SIM_CHARGING=1 (forca carregando em qualquer tela)
+ * Tela Clima varia com a condicao real (28/12/2026, pedido do Ti):
+ * sol (solzao com raios + oculos no Juca), nublado (cinzento +
+ * nuvenzonas), chuva (gotas animadas + guarda-chuva aberto) e noite
+ * (lua/estrelas), selecao pura jq_clima_scene() em jq_sky.h — chuva
+ * manda mesmo a noite, depois noite, nublado de dia, resto sol; sem
+ * rede mantem arte base + SEM REDE. Plaquinha de dados nao tinge.
+ *   JQ_SIM_PAGE=clima JQ_SIM_CLIMA=sol|nublado|chuva|noite
+ *   (forca a variante com dado de exemplo, sem buscar rede)
+ * Temperatura no cenario (29/12/2026, pedido do Ti): Home e Menu
+ * mudam gradual com s_wx.temp_c — frio (cheio <=8 C, some aos
+ * 18 C) puxa azulado, Juca solta fumacinha e treme de leve; calor
+ * (nasce >28 C, cheio >=35 C) puxa dourado, sol mais forte, Juca
+ * sua e bota a lingua pra fora. Chuva/noite atenuam o calor,
+ * noite reforca o frio; sem dado, nenhum efeito. Fatores puros
+ * jq_temp_cold/heat/effect() em jq_sky.h.
+ *   JQ_SIM_TEMP=8|24|38 (forca a temperatura, screenshot)
  */
 #define _POSIX_C_SOURCE 200809L
 #include "muse_pixel.h"
@@ -148,7 +168,7 @@ enum { PAGE_HOME = 0, PAGE_ESCUTA, PAGE_RESPONDENDO, PAGE_AGENDA,
        PAGE_ZIPER, PAGE_MENU, PAGE_NEWTON, PAGE_BOLHAS, PAGE_DINO,
        PAGE_CUIDAR, PAGE_BRINCAR, PAGE_ESTUDAR, PAGE_COMER, PAGE_BANHO,
        PAGE_SAUDE, PAGE_DORMIR, PAGE_SONO, PAGE_AOD, PAGE_CARREGANDO,
-       PAGE_COUNT };
+       PAGE_NAVEGACAO, PAGE_COUNT };
 enum { ENV_DIA = 0, ENV_NOITE, ENV_CHUVA };
 enum { D_NEUTRO, D_FELIZ, D_PISCANDO, D_OUVINDO, D_FALA0, D_FALA1, D_FALA2,
        D_FALA3, D_PUTO, D_SARCASTICO, D_CHORO, D_SONO, D_FOME, D_COUNT };
@@ -212,15 +232,26 @@ static const struct { int x, y, scale_pct; } PLACE[PAGE_COUNT] = {
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 56, 62, 86 },
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
+    { 0, 0, 100 },
 };
 
-/* atalhos vaga-lume da Home (centros logicos 233) + lua do AOD */
-static const struct { int x, y, page; const char *label; } SHORTCUTS[4] = {
-    { 54, 186, PAGE_AGENDA, "AGENDA" },
-    { 94, 198, PAGE_LUZES, "LUZES" },
-    { 138, 198, PAGE_CLIMA, "CLIMA" },
-    { 178, 186, PAGE_MENU, "FIDGETS" },
+/* itens do Menu: mesmos icones vaga-lume que ficavam na Home,
+ * maiores, em grade 2x2 (geometria/toque em jq_status.h) */
+static const struct { int x, y, page; const char *label; } NAV_ITEMS[4] = {
+    { JQ_NAV_ITEM_X0, JQ_NAV_ITEM_Y0, PAGE_AGENDA, "AGENDA" },
+    { JQ_NAV_ITEM_X1, JQ_NAV_ITEM_Y0, PAGE_LUZES, "LUZES" },
+    { JQ_NAV_ITEM_X0, JQ_NAV_ITEM_Y1, PAGE_CLIMA, "CLIMA" },
+    { JQ_NAV_ITEM_X1, JQ_NAV_ITEM_Y1, PAGE_MENU, "FIDGETS" },
 };
+static int s_from_menu; /* subpagina veio do Menu: voltar retorna a ele */
+static int nav_dest_page(jq_nav_t d) {
+    return d == JQ_NAV_CUIDAR ? PAGE_CUIDAR
+         : d == JQ_NAV_MENU ? PAGE_NAVEGACAO
+         : d == JQ_NAV_AGENDA ? PAGE_AGENDA
+         : d == JQ_NAV_LUZES ? PAGE_LUZES
+         : d == JQ_NAV_CLIMA ? PAGE_CLIMA
+         : d == JQ_NAV_FIDGETS ? PAGE_MENU : PAGE_HOME;
+}
 /* botoes de cuidado: cada um mostra a barrinha do que ele cuida */
 static const struct { int x, y; jq_event_t ev; const char *label, *done; } CARE[6] = {
     {  36,  76, JQ_EV_FEED,     "COMER",   "NHAC NHAC" },
@@ -230,8 +261,6 @@ static const struct { int x, y; jq_event_t ev; const char *label, *done; } CARE[
     { 202, 128, JQ_EV_MEDICINE, "SAUDE",   "ECA REMEDIO" },
     { 176, 178, JQ_EV_SLEEP,    "DORMIR",  "BOA NOITE" },
 };
-#define CARE_BTN_X 28
-#define CARE_BTN_Y 120
 #define MOON_X 204
 #define MOON_Y 68
 #define BACK_X 28
@@ -329,6 +358,7 @@ static int text_hit_outline(const char *s, int cx, int y, int scale, int lx, int
 static jq_weather_cache_t s_wx_cache;
 static jq_weather_t s_wx;
 static int s_wx_ok, s_wx_stale;
+static int s_clima_forced = -1; /* JQ_SIM_CLIMA (screenshot) */
 static void weather_refresh(void) {
     uint32_t now = (uint32_t)time(NULL);
     if (!jq_weather_cache_due(&s_wx_cache, now)) {
@@ -359,6 +389,7 @@ static void weather_refresh(void) {
 }
 
 static float s_night, s_wet = -1.0f; /* -1: ainda sem estado */
+static float s_temp_cold, s_temp_heat; /* fatores 0..1 (jq_sky.h) */
 static int s_raining;
 static void read_clock(void) {
     const char *e = getenv("JQ_SIM_TIME");
@@ -380,15 +411,66 @@ static void read_date(void) {
         s_year = tm->tm_year + 1900; s_month = tm->tm_mon + 1; s_day = tm->tm_mday;
     }
 }
+/* Variante visual da tela Clima (forcada no simulador ou do dado real). */
+static int clima_scene(void) {
+    if (s_clima_forced >= 0) return s_clima_forced;
+    return jq_clima_scene(s_wx_ok, s_wx.raining, (int)s_wx.cond,
+                          s_wx.is_day, s_night);
+}
+/* JQ_SIM_CLIMA=sol|nublado|chuva|noite: forca variante + dado de
+ * exemplo (screenshot deterministica, sem rede). 1 = forcado. */
+static int clima_override(void) {
+    const char *e = getenv("JQ_SIM_CLIMA");
+    if (!e) { s_clima_forced = -1; return 0; }
+    static const struct { const char *nome, *texto; float temp;
+                          int hum, vento, dia, cond, chuva; } EX[4] = {
+        { "sol",     "ENSOLARADO", 28.0f, 42,  9, 1, JQ_WX_CLEAR,  0 },
+        { "nublado", "NUBLADO",    24.0f, 68, 12, 1, JQ_WX_CLOUDY, 0 },
+        { "chuva",   "CHUVA",      21.0f, 89, 14, 1, JQ_WX_RAIN,   1 },
+        { "noite",   "CEU LIMPO",  22.0f, 57,  8, 0, JQ_WX_CLEAR,  0 },
+    };
+    for (int i = 0; i < 4; i++) {
+        if (strcmp(e, EX[i].nome)) continue;
+        s_clima_forced = i;
+        memset(&s_wx, 0, sizeof s_wx);
+        s_wx.valid = 1;
+        s_wx.temp_c = EX[i].temp;
+        s_wx.humidity_pct = EX[i].hum;
+        s_wx.wind_kmh = (float)EX[i].vento;
+        s_wx.is_day = EX[i].dia;
+        s_wx.cond = (jq_wx_cond_t)EX[i].cond;
+        s_wx.raining = EX[i].chuva;
+        strncpy(s_wx.text_pt, EX[i].texto, sizeof(s_wx.text_pt) - 1);
+        s_wx_ok = 1;
+        s_wx_stale = 0;
+        return 1;
+    }
+    s_clima_forced = -1;
+    return 0;
+}
 /* So escolhe os alvos; a passagem de um pro outro e gradual. */
 static void pick_env(void) {
-    weather_refresh(); /* clima carrega mesmo com cenario forcado */
+    if (!clima_override())
+        weather_refresh(); /* clima carrega mesmo com cenario forcado */
     const char *e = getenv("JQ_SIM_ENV");
     s_raining = e ? !strcmp(e, "chuva") : s_wx_ok && s_wx.raining;
     s_night = e && !strcmp(e, "noite") ? 1.0f
             : e && !strcmp(e, "dia") ? 0.0f
             : jq_sky_night((float)(s_hour * 60 + s_min));
     if (s_wet < 0) s_wet = s_raining ? 1.0f : 0.0f;
+    { const char *tp = getenv("JQ_SIM_TEMP"); /* screenshot deterministica */
+      if (tp) {
+          if (!s_wx_ok) {
+              memset(&s_wx, 0, sizeof s_wx);
+              s_wx.valid = 1; s_wx.is_day = s_night > 0.5f ? 0 : 1;
+              s_wx.cond = JQ_WX_CLEAR;
+              strncpy(s_wx.text_pt, "CEU LIMPO", sizeof(s_wx.text_pt) - 1);
+              s_wx_ok = 1; s_wx_stale = 0;
+          }
+          s_wx.temp_c = (float)atof(tp);
+      } }
+    jq_temp_effect(s_wx_ok, s_wx.temp_c, s_night, s_wet,
+                   &s_temp_cold, &s_temp_heat);
     s_env = jq_sky_rain(s_wet) > 0.3f ? ENV_CHUVA : s_night > 0.5f ? ENV_NOITE : ENV_DIA;
 }
 static void goto_page(int page) {
@@ -401,7 +483,7 @@ static void goto_page(int page) {
                  : page == PAGE_AGENDA ? JQ_SCREEN_AGENDA
                  : page == PAGE_LUZES ? JQ_SCREEN_LIGHTS
                  : page == PAGE_CLIMA ? JQ_SCREEN_WEATHER
-                 : page == PAGE_MENU ? JQ_SCREEN_NAV
+                 : page == PAGE_MENU || page == PAGE_NAVEGACAO ? JQ_SCREEN_NAV
                  : page == PAGE_AOD || page == PAGE_SONO
                    || page == PAGE_CARREGANDO ? JQ_SCREEN_AOD
                  : JQ_SCREEN_HOME);
@@ -680,7 +762,7 @@ static void ensure_init(void) {
               : !strcmp(pg, "bolinha") ? PAGE_BOLINHA
               : !strcmp(pg, "labirinto") ? PAGE_LABIRINTO
               : !strcmp(pg, "ziper") ? PAGE_ZIPER
-              : !strcmp(pg, "menu") ? PAGE_MENU
+              : !strcmp(pg, "menu") || !strcmp(pg, "navegacao") ? PAGE_NAVEGACAO
               : !strcmp(pg, "newton") ? PAGE_NEWTON
               : !strcmp(pg, "bolhas") ? PAGE_BOLHAS
               : !strcmp(pg, "dino") ? PAGE_DINO
@@ -901,13 +983,17 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
     }
     /* swipe voltar (Ti, 25/12): fidget -> menu; menu/subpagina -> home.
      * Comeca na borda esquerda, nao briga com o arrastar dos fidgets. */
-    if ((s_page >= PAGE_AGENDA && s_page <= PAGE_DINO) || (s_page >= PAGE_CUIDAR && s_page <= PAGE_DORMIR)) {
+    if ((s_page >= PAGE_AGENDA && s_page <= PAGE_DINO)
+        || (s_page >= PAGE_CUIDAR && s_page <= PAGE_DORMIR)
+        || s_page == PAGE_NAVEGACAO) {
         if (jq_swipe_back_touch(&s_swipe, (jq_touch_phase_t)phase, lx, ly, now)) {
-            /* fidget -> menu de icones; menu -> home (v10: menu direto) */
+            /* fidget -> menu de icones; subpagina -> Menu se veio dele */
             goto_page(s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR
                       || care_scene_is_page(s_page) ? PAGE_CUIDAR
-                      : s_page == PAGE_MENU ? PAGE_HOME
-                      : s_page >= PAGE_BOLHA && s_page <= PAGE_DINO ? PAGE_MENU : PAGE_HOME);
+                      : s_page == PAGE_NAVEGACAO ? PAGE_HOME
+                      : s_page >= PAGE_BOLHA && s_page <= PAGE_DINO
+                        && s_page != PAGE_MENU ? PAGE_MENU
+                      : nav_dest_page(jq_nav_back(s_from_menu)));
             return;
         }
     }
@@ -1037,22 +1123,33 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
         for (int i = 0; i < 12; i++) {
             int dx = lx - FG_MENU[i].x, dy = ly - FG_MENU[i].y;
             if (dx * dx + dy * dy < 21 * 21) {
-                goto_page(FG_MENU[i].page); return;
+                goto_page(FG_MENU[i].page == PAGE_HOME
+                          ? nav_dest_page(jq_nav_back(s_from_menu))
+                          : FG_MENU[i].page);
+                return;
             }
+        }
+        return;
+    }
+    if (s_page == PAGE_NAVEGACAO) {
+        jq_nav_t d = jq_nav_menu_hit(lx, ly);
+        if (d != JQ_NAV_NONE) {
+            s_from_menu = d != JQ_NAV_HOME;
+            goto_page(nav_dest_page(d));
         }
         return;
     }
     if (s_page == PAGE_HOME) {
         int dx = lx - MOON_X, dy = ly - MOON_Y;
         if (dx * dx + dy * dy < 18 * 18) { goto_page(PAGE_AOD); return; }
-        if (in_circle(lx, ly, CARE_BTN_X, CARE_BTN_Y, 19)) { goto_page(PAGE_CUIDAR); return; }
-        for (int i = 0; i < 4; i++) {
-            dx = lx - SHORTCUTS[i].x; dy = ly - SHORTCUTS[i].y;
-            if (dx * dx + dy * dy < 20 * 20) { goto_page(SHORTCUTS[i].page); return; }
-        }
+        jq_nav_t d = jq_nav_home_hit(lx, ly);
+        if (d != JQ_NAV_NONE) { goto_page(nav_dest_page(d)); return; }
     } else {
         int dx = lx - BACK_X, dy = ly - BACK_Y;
-        if (dx * dx + dy * dy < 18 * 18) { goto_page(PAGE_HOME); return; }
+        if (dx * dx + dy * dy < 18 * 18) {
+            goto_page(nav_dest_page(jq_nav_back(s_from_menu)));
+            return;
+        }
     }
     jq_event(&s_jq, JQ_EV_PET, 0); /* toque no caramelo = carinho */
 }
@@ -1250,6 +1347,7 @@ void muse_pixel_render(const muse_pose_t *p) {
         int calma = s_page == PAGE_HOME || s_page == PAGE_AGENDA
                  || s_page == PAGE_LUZES || s_page == PAGE_CLIMA
                  || s_page == PAGE_CUIDAR || s_page == PAGE_MENU
+                 || s_page == PAGE_NAVEGACAO
                  || s_page == PAGE_SONO || s_page == PAGE_AOD;
         jq_charge_action_t ca = jq_charge_decide(
             s_charging || s_charge_done, plugged,
@@ -1268,7 +1366,8 @@ void muse_pixel_render(const muse_pose_t *p) {
         if (conversa) s_last_interact = s_t;
         int elegivel = s_page == PAGE_HOME || s_page == PAGE_AGENDA
                     || s_page == PAGE_LUZES || s_page == PAGE_CLIMA
-                    || s_page == PAGE_CUIDAR || s_page == PAGE_MENU;
+                    || s_page == PAGE_CUIDAR || s_page == PAGE_MENU
+                    || s_page == PAGE_NAVEGACAO;
         int busy = conversa || (!elegivel && s_page != PAGE_SONO)
                 || s_popup_until > s_t;
         jq_sleep_action_t act = jq_sleep_decide(s_t - s_last_interact, busy,
@@ -1650,44 +1749,147 @@ static uint16_t carregando_pixel(int lx, int ly) {
     return px;
 }
 
-/* icone vaga-lume: brilho pulsante + icone + rotulo */
-static int shortcut_overlay(int lx, int ly, uint16_t *out) {
-    for (int i = 0; i < 4; i++) {
-        int cx = SHORTCUTS[i].x, cy = SHORTCUTS[i].y;
-        int pulse = 12 + ((int)(s_t * 2) + i) % 3;
-        if (in_circle(lx, ly, cx, cy - 4, pulse) && !in_circle(lx, ly, cx, cy - 4, 11)) {
-            *out = rgb565(255, 226, 140); return 2; /* brilho: mistura no fundo */
+/* Lua do AOD no canto da Home. */
+static int moon_overlay(int lx, int ly, uint16_t *out) {
+    if (!in_circle(lx, ly, MOON_X, MOON_Y, 12)) return 0;
+    int crescent = in_circle(lx, ly, MOON_X - 2, MOON_Y, 7)
+                && !in_circle(lx, ly, MOON_X + 3, MOON_Y - 3, 6);
+    *out = crescent ? rgb565(252, 244, 200) : rgb565(40, 44, 74);
+    return 1;
+}
+
+/* Home nova (desenho do Ti): duas bolinhas pequenas embaixo, mesmo
+ * estilo vaga-lume dos icones — coracaozinho 8-bit (Cuidar) e Menu
+ * ao lado, sem escrito embaixo. 1 = solido, 2 = brilho. */
+static int home_nav_overlay(int lx, int ly, uint16_t *out) {
+    if (moon_overlay(lx, ly, out)) return 1;
+    static const struct { int cx, cy; } BALL[2] = {
+        { JQ_NAV_CUIDAR_CX, JQ_NAV_CUIDAR_CY },
+        { JQ_NAV_MENU_CX, JQ_NAV_MENU_CY },
+    };
+    /* coracao 8-bit com lobulos e entalhe bem desenhados */
+    static const char *HEART[10] = {
+        ".##...##.", "####.####", "#########", "#########",
+        ".#######.", ".#######.", "..#####..", "..#####..",
+        "...###...", "....#...." };
+    for (int i = 0; i < 2; i++) {
+        int cx = BALL[i].cx, cy = BALL[i].cy;
+        int dx = lx - cx, dy = ly - cy;
+        /* sombrinha no chao do pomar, discreta */
+        if (!in_circle(lx, ly, cx, cy, JQ_NAV_BALL_R + 2)
+            && dx * dx * 25 + (dy - 15) * (dy - 15) * 225 <= 25 * 225) {
+            *out = rgb565(34, 74, 38); return 2;
         }
-        if (in_circle(lx, ly, cx, cy - 4, 11)) {
-            uint16_t bg = rgb565(52, 44, 58), fg = rgb565(255, 226, 140);
-            int dx = lx - cx, dy = ly - (cy - 4);
-            int icon = 0;
-            if (i == 0)      /* agenda: calendario */
-                icon = (dx >= -5 && dx <= 5 && dy >= -5 && dy <= 5)
-                    && (dy == -5 || dy == 5 || dx == -5 || dx == 5 || dy == -2);
-            else if (i == 1) /* luzes: lampada */
-                icon = in_circle(lx, ly, cx, cy - 6, 4) || (dx >= -2 && dx <= 2 && dy >= 1 && dy <= 4);
-            else if (i == 2) /* clima: sol */
-                icon = in_circle(lx, ly, cx, cy - 4, 3)
-                    || ((dx == 0 || dy == 0 || dx == dy || dx == -dy)
-                        && dx * dx + dy * dy >= 20 && dx * dx + dy * dy <= 49);
-            else             /* fidgets: bolhinhas */
-                icon = (in_circle(lx, ly, cx - 4, cy - 8, 3) && !in_circle(lx, ly, cx - 4, cy - 8, 1))
-                    || (in_circle(lx, ly, cx + 4, cy - 8, 3) && !in_circle(lx, ly, cx + 4, cy - 8, 1))
-                    || (in_circle(lx, ly, cx - 4, cy, 3) && !in_circle(lx, ly, cx - 4, cy, 1))
-                    || (in_circle(lx, ly, cx + 4, cy, 3) && !in_circle(lx, ly, cx + 4, cy, 1));
-            *out = icon ? fg : bg;
+        int pulse = JQ_NAV_BALL_R + 2 + ((int)(s_t * 2) + i) % 2;
+        if (in_circle(lx, ly, cx, cy, pulse)
+            && !in_circle(lx, ly, cx, cy, JQ_NAV_BALL_R)) {
+            *out = rgb565(255, 226, 140); return 2; /* brilho vaga-lume */
+        }
+        if (in_circle(lx, ly, cx, cy, JQ_NAV_BALL_R)) {
+            int borda = !in_circle(lx, ly, cx, cy, JQ_NAV_BALL_R - 2);
+            int anel = !borda
+                    && !in_circle(lx, ly, cx, cy, JQ_NAV_BALL_R - 4);
+            /* miolo com luz de cima-esquerda, nada chapado */
+            uint16_t miolo = dx + dy < -10 ? rgb565(62, 52, 76)
+                           : dx + dy > 12 ? rgb565(28, 24, 40)
+                           : rgb565(42, 36, 56);
+            if (borda) { *out = rgb565(255, 220, 130); return 1; }
+            if (anel) { *out = rgb565(120, 92, 52); return 1; }
+            if (i == 0) { /* coracaozinho 8-bit rosa com brilho */
+                int hx = lx - (cx - 4), hy = ly - (cy - 6);
+                int glifo = hx >= 0 && hx < 9 && hy >= 0 && hy < 10
+                         && HEART[hy][hx] == '#';
+                int sombra = hx >= 1 && hx < 10 && hy >= 1 && hy < 11
+                          && HEART[hy - 1][hx - 1] == '#';
+                *out = (hx == 2 && hy == 1) ? rgb565(255, 214, 226)
+                     : glifo ? rgb565(255, 106, 138)
+                     : sombra ? rgb565(146, 52, 82) : miolo;
+            } else {      /* tres barrinhas douradas, pontas redondas */
+                int barra = -1;
+                if (ly >= cy - 6 && ly <= cy - 5) barra = cy - 6;
+                else if (ly >= cy - 1 && ly <= cy) barra = cy - 1;
+                else if (ly >= cy + 4 && ly <= cy + 5) barra = cy + 4;
+                int glifo = barra >= 0 && lx >= cx - 7 && lx <= cx + 7
+                         && !(abs(dx) == 7 && ly == barra);
+                *out = glifo ? (ly == barra ? rgb565(255, 232, 160)
+                                            : rgb565(242, 196, 92))
+                             : miolo;
+            }
             return 1;
         }
-        if (text_hit(SHORTCUTS[i].label, cx, cy + 10, 1, lx, ly)) {
-            *out = rgb565(255, 248, 235); return 1;
+    }
+    return 0;
+}
+
+/* Icone vaga-lume grande do Menu: circulo escuro, glifo dourado,
+ * brilho pulsante em volta — os mesmos que ficavam na Home. */
+static int nav_icon_overlay(int i, int cx, int cy, int lx, int ly,
+                            uint16_t *out) {
+    int pulse = JQ_NAV_ITEM_R + 3 + ((int)(s_t * 2) + i) % 3;
+    if (in_circle(lx, ly, cx, cy, pulse)
+        && !in_circle(lx, ly, cx, cy, JQ_NAV_ITEM_R)) {
+        *out = rgb565(255, 226, 140); return 2; /* brilho: mistura */
+    }
+    if (!in_circle(lx, ly, cx, cy, JQ_NAV_ITEM_R)) return 0;
+    uint16_t bg = rgb565(38, 32, 48), fg = rgb565(255, 220, 130);
+    int dx = lx - cx, dy = ly - cy, icon = 0, detalhe = 0;
+    if (i == 0) {          /* agenda: calendario dourado, pontinhos escuros */
+        icon = in_rrect(lx, ly, cx - 14, cy - 13, cx + 14, cy + 14, 3);
+        detalhe = dy == -5 || ((dx + 9) % 9 == 0 && (dy == 2 || dy == 9)
+                               && dx >= -9 && dx <= 9)
+               || ((dx == -8 || dx == 8) && dy >= -16 && dy <= -11);
+        if ((dx == -8 || dx == 8) && dy >= -16 && dy <= -11) icon = 1;
+    } else if (i == 1) {   /* luzes: lampada */
+        icon = in_circle(lx, ly, cx, cy - 4, 12)
+            || (dx >= -5 && dx <= 5 && dy >= 9 && dy <= 11)
+            || (dx >= -4 && dx <= 4 && dy >= 14 && dy <= 16);
+    } else if (i == 2) {   /* clima: sol com raios */
+        int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+        icon = in_circle(lx, ly, cx, cy, 9)
+            || (dx * dx + dy * dy >= 14 * 14 && dx * dx + dy * dy <= 20 * 20
+                && (adx <= 2 || ady <= 2 || (adx - ady <= 2 && ady - adx <= 2)));
+    } else {               /* fidgets: bolhinhas */
+        icon = (in_circle(lx, ly, cx - 9, cy - 9, 7) && !in_circle(lx, ly, cx - 9, cy - 9, 4))
+            || (in_circle(lx, ly, cx + 9, cy - 9, 7) && !in_circle(lx, ly, cx + 9, cy - 9, 4))
+            || (in_circle(lx, ly, cx - 9, cy + 9, 7) && !in_circle(lx, ly, cx - 9, cy + 9, 4))
+            || (in_circle(lx, ly, cx + 9, cy + 9, 7) && !in_circle(lx, ly, cx + 9, cy + 9, 4));
+    }
+    int borda = !in_circle(lx, ly, cx, cy, JQ_NAV_ITEM_R - 2);
+    *out = borda ? fg : detalhe ? bg : icon ? fg : bg;
+    return 1;
+}
+
+/* Tela Menu: titulo em pilula, grade 2x2, Voltar em pilula. */
+static int menu_overlay(int lx, int ly, uint16_t *out) {
+    if (in_rrect(lx, ly, 80, 13, 152, 35, 11)) {
+        int borda = !in_rrect(lx, ly, 82, 15, 150, 33, 9);
+        *out = borda ? rgb565(255, 248, 235)
+             : text_hit("MENU", 116, 19, 2, lx, ly)
+               ? rgb565(255, 248, 235) : rgb565(38, 32, 48);
+        return 1;
+    }
+    for (int i = 0; i < 4; i++) {
+        int hit = nav_icon_overlay(i, NAV_ITEMS[i].x, NAV_ITEMS[i].y,
+                                   lx, ly, out);
+        if (hit) return hit;
+        int lab = text_hit_outline(NAV_ITEMS[i].label, NAV_ITEMS[i].x,
+                                   NAV_ITEMS[i].y + 33, 2, lx, ly);
+        if (lab) {
+            *out = lab == 2 ? rgb565(255, 248, 235) : rgb565(38, 32, 48);
+            return 1;
         }
     }
-    /* lua do AOD no canto */
-    if (in_circle(lx, ly, MOON_X, MOON_Y, 12)) {
-        int crescent = in_circle(lx, ly, MOON_X - 2, MOON_Y, 7)
-                    && !in_circle(lx, ly, MOON_X + 3, MOON_Y - 3, 6);
-        *out = crescent ? rgb565(252, 244, 200) : rgb565(40, 44, 74);
+    if (in_rrect(lx, ly, JQ_NAV_VOLTAR_X0, JQ_NAV_VOLTAR_Y0,
+                 JQ_NAV_VOLTAR_X1, JQ_NAV_VOLTAR_Y1, 10)) {
+        int borda = !in_rrect(lx, ly, JQ_NAV_VOLTAR_X0 + 2, JQ_NAV_VOLTAR_Y0 + 2,
+                              JQ_NAV_VOLTAR_X1 - 2, JQ_NAV_VOLTAR_Y1 - 2, 8);
+        int seta = (ly >= 209 && ly <= 211 && lx >= 90 && lx <= 100)
+                || (lx - 90 >= 0 && lx - 90 <= 4
+                    && (ly - 210 < 0 ? 210 - ly : ly - 210) == lx - 90);
+        *out = borda ? rgb565(255, 248, 235)
+             : seta ? rgb565(255, 248, 235)
+             : text_hit("VOLTAR", 126, 205, 2, lx, ly)
+               ? rgb565(255, 248, 235) : rgb565(38, 32, 48);
         return 1;
     }
     return 0;
@@ -1700,10 +1902,20 @@ static int back_overlay(int lx, int ly, uint16_t *out) {
     *out = arrow ? rgb565(255, 248, 235) : rgb565(52, 44, 58);
     return 1;
 }
-/* chuva animada / vaga-lumes da noite sobre o pomar */
+/* chuva animada / vaga-lumes da noite sobre o pomar e a tela Clima */
 static int weather_overlay(int lx, int ly, uint16_t *out) {
-    if (s_page != PAGE_HOME) return 0;
-    float gotas = 70.0f * jq_sky_rain(s_wet); /* engrossa e afina aos poucos */
+    int clima_chuva = s_page == PAGE_CLIMA && clima_scene() == JQ_CLIMA_CHUVA;
+    if (s_page != PAGE_HOME && s_page != PAGE_NAVEGACAO && !clima_chuva) return 0;
+    /* na tela Clima a gota nao cai sobre a plaquinha (legibilidade)
+     * nem debaixo do guarda-chuva do Juca */
+    if (clima_chuva && lx >= 100 && lx <= 218 && ly >= 90 && ly <= 186)
+        return 0;
+    if (clima_chuva && ly < 104) {
+        float ex = (lx - 76) / 58.0f, ey = (ly - 96) / 28.0f;
+        if (ex * ex + ey * ey <= 1.0f) return 0;
+    }
+    float gotas = clima_chuva ? 80.0f
+                              : 70.0f * jq_sky_rain(s_wet); /* engrossa/afina */
     for (int i = 0; i < (int)(gotas + 0.99f); i++) {
         int x = (i * 37 + 11) % JQ_ART_W;
         int y = (int)((i * 53 + s_t * 150.0f)) % 260 - 14;
@@ -1711,7 +1923,8 @@ static int weather_overlay(int lx, int ly, uint16_t *out) {
             *out = rgb565(190, 220, 245); return 2;
         }
     }
-    if (s_night > 0.6f && s_wet < 0.2f) { /* vagalumes surgem um a um */
+    if ((s_page == PAGE_HOME || s_page == PAGE_NAVEGACAO)
+        && s_night > 0.6f && s_wet < 0.2f) { /* vagalumes */
         int n = (int)(14.0f * jq_clamp01((s_night - 0.6f) / 0.4f));
         for (int i = 0; i < n; i++) {
             int x = 20 + (i * 53) % 195 + (int)(6 * ((i % 3) - 1));
@@ -1795,7 +2008,7 @@ static int agenda_overlay(int lx, int ly, uint16_t *out) {
 /* Vida no pomar (so no fundo, atras do Juquinha): fumaca da chamine,
  * folhas caindo e uma borboleta de dia. */
 static uint16_t home_ambient(int lx, int ly, uint16_t px) {
-    if (s_page != PAGE_HOME) return px;
+    if (s_page != PAGE_HOME && s_page != PAGE_NAVEGACAO) return px;
     if (s_env != ENV_CHUVA) {
         for (int i = 0; i < 3; i++) {
             float k = fmodf(s_t * 0.22f + i / 3.0f, 1.0f);
@@ -1822,6 +2035,48 @@ static uint16_t home_ambient(int lx, int ly, uint16_t px) {
             px = rgb565(255, 176, 60);
         else if (dx == 0 && dy >= -2 && dy <= 2)
             px = rgb565(70, 44, 30);
+    }
+    return px;
+}
+
+/* Temperatura no Juca da Home: frio = fumacinha de respiracao dos
+ * lados do focinho; calor = gotinhas de suor caindo e lingua pra
+ * fora. Menu nao tem Juca: la so o fundo tinge. */
+static uint16_t temp_dog_overlay(int lx, int ly, uint16_t px) {
+    if (s_page != PAGE_HOME) return px;
+    if (s_temp_cold > 0.15f) {
+        for (int i = 0; i < 3; i++) {
+            float k = fmodf(s_t * 0.5f + i / 3.0f, 1.0f);
+            int r = 3 + (int)(5 * k), cy = 144 - (int)(9 * k);
+            int alpha = (int)(80 * (1.0f - k) * s_temp_cold);
+            if (alpha <= 0) continue;
+            if (in_circle(lx, ly, 88 - (int)(18 * k), cy, r)
+                || in_circle(lx, ly, 144 + (int)(18 * k), cy, r))
+                px = blend565(px, rgb565(235, 245, 255), alpha);
+        }
+    }
+    if (s_temp_heat > 0.15f) {
+        static const short GOTA[3][2] = { { 68, 96 }, { 164, 90 }, { 82, 82 } };
+        int n = s_temp_heat > 0.7f ? 3 : 2;
+        for (int i = 0; i < n; i++) {
+            int gx = GOTA[i][0];
+            int gy = GOTA[i][1] + (int)fmodf(s_t * 24.0f + i * 19.0f, 30.0f);
+            int corpo = in_circle(lx, ly, gx, gy + 4, 3)
+                     || (ly >= gy - 3 && ly < gy + 4
+                         && abs(lx - gx) <= (ly - (gy - 3)) / 3);
+            if (corpo) px = blend565(px, rgb565(140, 210, 255),
+                                     55 + (int)(40 * s_temp_heat));
+            if (lx == gx - 1 && ly == gy + 3) px = rgb565(240, 250, 255);
+        }
+        if (s_temp_heat > 0.4f) { /* lingua pra fora, ofegando */
+            int balanco = (int)(1.5f * sinf(s_t * 7.0f));
+            if (in_rrect(lx, ly, 109, 145, 123, 158 + balanco, 6)) {
+                int borda = !in_rrect(lx, ly, 111, 147, 121, 156 + balanco, 5);
+                px = borda ? rgb565(196, 84, 104)
+                     : lx == 116 ? rgb565(226, 110, 130)
+                                 : rgb565(250, 146, 162);
+            }
+        }
     }
     return px;
 }
@@ -1855,10 +2110,110 @@ static int nuvem(int lx, int ly, int cx, int cy, int s) {
         || in_circle(lx, ly, cx + s, cy + s / 4, s * 3 / 4);
 }
 
+/* Tela Clima por condicao: tinge a arte base e desenha o ceu da
+ * variante por cima. Plaquinha (x100..218 y90..186) e titulo
+ * (x68..164 y16..50) nao tingem: dado legivel em todas. O Juca e
+ * desenhado depois (acessorio em clima_accessory). */
+static uint16_t clima_bg(int lx, int ly, uint16_t c) {
+    int cena = clima_scene();
+    if (cena < 0) return c; /* sem rede: comportamento atual */
+    int protegido = (lx >= 102 && lx <= 216 && ly >= 96 && ly <= 184)
+                 || (lx >= 78 && lx <= 154 && ly >= 20 && ly <= 46)
+                 || in_circle(lx, ly, 78, 33, 13)
+                 || in_circle(lx, ly, 154, 33, 13);
+    if (protegido) return c; /* ceu da variante passa atras */
+    {
+        if (cena == JQ_CLIMA_SOL)
+            c = blend565(c, rgb565(255, 214, 110), ly < 120 ? 12 : 5);
+        else if (cena == JQ_CLIMA_NUBLADO)
+            c = blend565(c, rgb565(105, 118, 132), 48);
+        else if (cena == JQ_CLIMA_CHUVA)
+            c = blend565(c, rgb565(52, 70, 96), 52);
+        else
+            c = blend565(c, rgb565(18, 26, 62), 62);
+    }
+    if (cena == JQ_CLIMA_SOL) { /* solzao com raios sobre o da arte */
+        int dx = lx - 184, dy = ly - 56, d2 = dx * dx + dy * dy;
+        int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+        if (d2 <= 18 * 18) return rgb565(255, 232, 130);
+        if (d2 <= 21 * 21) return rgb565(255, 196, 64);
+        if (d2 >= 24 * 24 && d2 <= 33 * 33
+            && (adx <= 2 || ady <= 2 || (adx - ady <= 2 && ady - adx <= 2)))
+            return blend565(c, rgb565(255, 214, 90), 85);
+        if (nuvem(lx, ly, 128, 78, 10) || nuvem(lx, ly, 206, 92, 8))
+            return blend565(c, rgb565(255, 250, 240), 88);
+    } else if (cena == JQ_CLIMA_NUBLADO) { /* nuvenzonas cobrem o sol */
+        if (nuvem(lx, ly, 184, 50, 22) || nuvem(lx, ly, 124, 66, 16)
+            || nuvem(lx, ly, 208, 82, 13))
+            return blend565(c, rgb565(168, 178, 190), 92);
+        if (nuvem(lx, ly, 160, 34, 14))
+            return blend565(c, rgb565(196, 204, 214), 90);
+    } else if (cena == JQ_CLIMA_CHUVA) { /* nuvens carregadas */
+        if (nuvem(lx, ly, 184, 48, 22) || nuvem(lx, ly, 120, 62, 17)
+            || nuvem(lx, ly, 208, 80, 13))
+            return blend565(c, rgb565(76, 88, 108), 94);
+        if (nuvem(lx, ly, 152, 32, 14))
+            return blend565(c, rgb565(104, 118, 138), 92);
+    } else { /* noite: lua crescente no lugar do sol + estrelas */
+        if (in_circle(lx, ly, 184, 54, 17)
+            && !in_circle(lx, ly, 192, 48, 15))
+            return rgb565(250, 244, 208);
+        if (ly < 92 && lx > 88 && !protegido) {
+            int h = (lx * 73 + ly * 149) % 211;
+            if (h == 0 && ((int)(s_t * 1.5f) + lx) % 4 != 0)
+                return rgb565(255, 248, 220);
+        }
+    }
+    return c;
+}
+
+/* Acessorio do Juca na tela Clima, por cima do sprite: oculos de sol
+ * no sol, guarda-chuva aberto na chuva. Olhos do sprite caem em
+ * (42,139) e (80,139) logicos nesta pagina. */
+static uint16_t clima_accessory(int lx, int ly, uint16_t px) {
+    if (s_page != PAGE_CLIMA) return px;
+    int cena = clima_scene();
+    if (cena == JQ_CLIMA_SOL) {
+        int lente = (lx >= 27 && lx <= 57 && ly >= 130 && ly <= 147)
+                 || (lx >= 65 && lx <= 95 && ly >= 130 && ly <= 147);
+        int ponte = lx >= 57 && lx <= 65 && ly >= 134 && ly <= 137;
+        int haste = ((lx >= 18 && lx < 27) || (lx > 95 && lx <= 104))
+                 && ly >= 132 && ly <= 135;
+        if (ponte || haste) return rgb565(40, 32, 36);
+        if (lente) {
+            int borda = lx == 27 || lx == 57 || lx == 65 || lx == 95
+                     || ly == 130 || ly == 147;
+            int brilho = (lx + ly) % 17 < 3 && ly < 140;
+            return borda ? rgb565(40, 32, 36)
+                 : brilho ? rgb565(120, 170, 205) : rgb565(38, 52, 72);
+        }
+    } else if (cena == JQ_CLIMA_CHUVA) {
+        /* cabo inclinado ate a patinha + gancho */
+        int cabo_x = 88 + (ly - 76) / 12;
+        if (ly >= 76 && ly <= 162 && lx >= cabo_x && lx <= cabo_x + 2)
+            return rgb565(92, 60, 38);
+        if (ly >= 162 && ly <= 170 && lx >= cabo_x - 7 && lx <= cabo_x + 2
+            && (ly == 170 || lx == cabo_x - 7))
+            return rgb565(92, 60, 38);
+        /* copa: elipse com paineis alternados e borda escura */
+        float ex = (lx - 76) / 58.0f, ey = (ly - 96) / 28.0f;
+        float e = ex * ex + ey * ey;
+        if (e <= 1.0f && ly <= 100) {
+            if (e > 0.86f) return rgb565(120, 40, 44);
+            int painel = ((lx - 18) / 15) & 1;
+            return painel ? rgb565(250, 196, 64) : rgb565(226, 72, 72);
+        }
+        if (lx >= 87 && lx <= 89 && ly >= 64 && ly < 76) /* pontinha */
+            return rgb565(120, 40, 44);
+    }
+    return px;
+}
+
 /* Cor do fundo. Na Home mistura dia/chuva/noite e desenha o ceu vivo. */
 static uint16_t bg_px(int lx, int ly) {
     int k = ly * JQ_ART_W + lx;
     const uint8_t *pix = bg_pix();
+    if (pix == jq_bg_clima) return clima_bg(lx, ly, bg_pal()[pix[k]]);
     if (pix != jq_bg_home_dia && pix != jq_bg_home_noite && pix != jq_bg_home_chuva)
         return bg_pal()[pix[k]];
     float nuv = jq_sky_clouds(s_wet), min = (float)(s_hour * 60 + s_min);
@@ -1869,6 +2224,12 @@ static uint16_t bg_px(int lx, int ly) {
     int ceu = (jq_sky_mask[k >> 3] >> (k & 7)) & 1;
     if (warm > 0)
         c = blend565(c, rgb565(255, 128, 72), (int)(warm * (ceu ? 15 + ly * 45 / 140 : 12)));
+    /* temperatura: frio puxa azulado, calor puxa dourado (gradual;
+     * icones/bolinhas sao overlay depois e nao tingem) */
+    if (s_temp_cold > 0)
+        c = blend565(c, rgb565(82, 122, 178), (int)(30 * s_temp_cold));
+    if (s_temp_heat > 0)
+        c = blend565(c, rgb565(255, 172, 66), (int)(15 * s_temp_heat));
     if (!ceu) return c;
 
     int ax, ay, lua = jq_sky_body(min, &ax, &ay);
@@ -1877,9 +2238,12 @@ static uint16_t bg_px(int lx, int ly) {
         if (in_circle(lx, ly, ax, ay, 13)) {
             if (!lua || !in_circle(lx, ly, ax + 7, ay - 5, 12))
                 c = blend565(c, lua ? rgb565(250, 244, 208) : rgb565(255, 240, 168), luz);
-        } else if (!lua) {
-            if (in_circle(lx, ly, ax, ay, 20)) c = blend565(c, rgb565(255, 230, 150), luz * 45 / 100);
-            else if (in_circle(lx, ly, ax, ay, 30)) c = blend565(c, rgb565(255, 230, 150), luz * 18 / 100);
+        } else if (!lua) { /* calor: halo maior e mais forte */
+            int r1 = 20 + (int)(4 * s_temp_heat), r2 = 30 + (int)(6 * s_temp_heat);
+            if (in_circle(lx, ly, ax, ay, r1))
+                c = blend565(c, rgb565(255, 224, 130), luz * (45 + (int)(15 * s_temp_heat)) / 100);
+            else if (in_circle(lx, ly, ax, ay, r2))
+                c = blend565(c, rgb565(255, 224, 130), luz * (18 + (int)(8 * s_temp_heat)) / 100);
         }
     }
     /* nuvens de tempo bom, passeando devagar */
@@ -3646,6 +4010,14 @@ static uint16_t pixel_at(int lx, int ly) {
     if (s_page == PAGE_SONO) return sono_pixel(lx, ly);
     if (s_page == PAGE_CARREGANDO) return carregando_pixel(lx, ly);
     { uint16_t po; if (popup_overlay(lx, ly, &po)) return po; }
+    if (s_page == PAGE_NAVEGACAO) { /* fundo igual ao de fora (ceu vivo) */
+        uint16_t px = home_ambient(lx, ly, bg_px(lx, ly));
+        uint16_t o; int hit = menu_overlay(lx, ly, &o);
+        if (hit == 1) return o;
+        if (hit == 2) px = blend565(px, o, 45); /* brilho vaga-lume */
+        if ((hit = weather_overlay(lx, ly, &o))) px = blend565(px, o, 65);
+        return px;
+    }
     if (s_page >= PAGE_BOLHA && s_page <= PAGE_DINO && s_page != PAGE_MENU)
         return fg_styled(lx, ly);
     if (s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR) return game_pixel(lx, ly);
@@ -3678,24 +4050,13 @@ static uint16_t pixel_at(int lx, int ly) {
     if (s_page != PAGE_CLIMA && s_page != PAGE_AGENDA
         && !((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && s_cap.n)
         && (hit = clock_overlay(lx, ly, &out))) return out;
-    if (s_page == PAGE_HOME && (hit = shortcut_overlay(lx, ly, &out))) {
+    if (s_page == PAGE_HOME && (hit = home_nav_overlay(lx, ly, &out))) {
         if (hit == 1) return out;
         return blend565(bg_px(lx, ly), out, 55);
     }
     if (s_page == PAGE_HOME && battery_overlay(lx, ly, 116, 31, &out))
         return out;
     if (s_page == PAGE_CUIDAR && care_overlay(lx, ly, &out)) return out;
-    if (s_page == PAGE_HOME && in_circle(lx, ly, CARE_BTN_X, CARE_BTN_Y + 0, 14)) {
-        int dx = lx - CARE_BTN_X, dy = ly - CARE_BTN_Y + 1;
-        int heart = in_circle(lx, ly, CARE_BTN_X - 3, CARE_BTN_Y - 3, 4)
-                 || in_circle(lx, ly, CARE_BTN_X + 3, CARE_BTN_Y - 3, 4)
-                 || (dy >= -1 && dy <= 7 && (dx < 0 ? -dx : dx) <= 7 - dy);
-        return heart ? rgb565(255, 106, 138) : rgb565(52, 44, 58);
-    }
-    if (s_page == PAGE_HOME) {
-        int lab = text_hit_outline("CUIDAR", CARE_BTN_X + 4, CARE_BTN_Y + 17, 1, lx, ly);
-        if (lab) return lab == 2 ? rgb565(255, 248, 235) : rgb565(52, 44, 58);
-    }
     if (s_page != PAGE_HOME && s_page != PAGE_CUIDAR
         && !((s_page == PAGE_RESPONDENDO || s_page == PAGE_ESCUTA) && s_cap.n)
         && (hit = back_overlay(lx, ly, &out))) return out;
@@ -3716,6 +4077,8 @@ static uint16_t pixel_at(int lx, int ly) {
     uint16_t px = bg_px(lx, ly);
     px = home_ambient(lx, ly, px);
     int dx = PLACE[s_page].x, dy;
+    if (s_page == PAGE_HOME && s_temp_cold > 0.2f
+        && sinf(s_t * 26.0f) > 0.3f) dx += 1; /* tremidinha de frio */
     int span = JQ_DOG_W * PLACE[s_page].scale_pct / 100;
     int tall = span + (int)(1.6f + 1.6f * sinf(s_t * 2.6f)); /* respirando */
     int top = PLACE[s_page].y + span - tall;
@@ -3729,6 +4092,8 @@ static uint16_t pixel_at(int lx, int ly) {
         if (face_overlay(sx, sy, &fc)) px = fc;
     }
     if (s_page == PAGE_CUIDAR && s_jq.sleeping) px = dim565(px, 45);
+    px = clima_accessory(lx, ly, px);
+    px = temp_dog_overlay(lx, ly, px);
     /* coracoezinhos subindo quando ele esta feliz */
     if (s_page == PAGE_HOME && s_dog == D_FELIZ) {
         for (int i = 0; i < 3; i++) {

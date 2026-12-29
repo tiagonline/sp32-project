@@ -324,3 +324,82 @@ static inline jq_charge_action_t jq_charge_decide(int active, int plugged,
         return JQ_CHARGE_NONE;
     return JQ_CHARGE_ENTER;
 }
+
+/* ---------- navegacao Home/Menu (28/12/2026, desenho do Ti) ----------
+ * Home limpa: duas bolinhas embaixo — coracao 8-bit (Cuidar)
+ * e Menu ao lado, mesmo estilo vaga-lume dos icones.
+ * Menu: fundo igual ao da Home, mesmos icones vaga-lume maiores
+ * em grade 2x2. Coordenadas logicas 233x233; areas tocaveis
+ * generosas (maiores que o desenho). Logica pura: o renderer
+ * desenha nas mesmas coordenadas e so traduz o destino. */
+typedef enum {
+    JQ_NAV_NONE = 0, JQ_NAV_CUIDAR, JQ_NAV_MENU, JQ_NAV_AGENDA,
+    JQ_NAV_LUZES, JQ_NAV_CLIMA, JQ_NAV_FIDGETS, JQ_NAV_HOME
+} jq_nav_t;
+
+/* geometria compartilhada desenho/toque */
+#define JQ_NAV_CUIDAR_CX 88
+#define JQ_NAV_CUIDAR_CY 192
+#define JQ_NAV_BALL_R 14
+#define JQ_NAV_BALL_HIT_R 26
+#define JQ_NAV_MENU_CX 144
+#define JQ_NAV_MENU_CY 192
+#define JQ_NAV_ITEM_R 29
+#define JQ_NAV_ITEM_X0 72
+#define JQ_NAV_ITEM_X1 160
+#define JQ_NAV_ITEM_Y0 84
+#define JQ_NAV_ITEM_Y1 154
+#define JQ_NAV_VOLTAR_X0 78
+#define JQ_NAV_VOLTAR_X1 154
+#define JQ_NAV_VOLTAR_Y0 200
+#define JQ_NAV_VOLTAR_Y1 220
+
+static inline int jq_nav_in_circle(int x, int y, int cx, int cy, int r) {
+    int dx = x - cx, dy = y - cy;
+    return dx * dx + dy * dy <= r * r;
+}
+static inline int jq_nav_in_rrect(int x, int y, int x0, int y0,
+                                  int x1, int y1, int r) {
+    if (x < x0 || x > x1 || y < y0 || y > y1) return 0;
+    int cx = x < x0 + r ? x0 + r : x > x1 - r ? x1 - r : x;
+    int cy = y < y0 + r ? y0 + r : y > y1 - r ? y1 - r : y;
+    return jq_nav_in_circle(x, y, cx, cy, r);
+}
+
+/* Toque na Home: bolinha pequena, area tocavel generosa em volta
+ * (sem rotulo escrito embaixo, pedido do Ti). */
+static inline jq_nav_t jq_nav_home_hit(int x, int y) {
+    if (jq_nav_in_circle(x, y, JQ_NAV_CUIDAR_CX, JQ_NAV_CUIDAR_CY,
+                         JQ_NAV_BALL_HIT_R))
+        return JQ_NAV_CUIDAR;
+    if (jq_nav_in_circle(x, y, JQ_NAV_MENU_CX, JQ_NAV_MENU_CY,
+                         JQ_NAV_BALL_HIT_R))
+        return JQ_NAV_MENU;
+    return JQ_NAV_NONE;
+}
+
+/* Toque no Menu: icone ou rotulo (faixa logo abaixo) abre o item. */
+static inline jq_nav_t jq_nav_menu_hit(int x, int y) {
+    static const jq_nav_t ITEM[4] = {
+        JQ_NAV_AGENDA, JQ_NAV_LUZES, JQ_NAV_CLIMA, JQ_NAV_FIDGETS
+    };
+    static const int CX[4] = { JQ_NAV_ITEM_X0, JQ_NAV_ITEM_X1,
+                               JQ_NAV_ITEM_X0, JQ_NAV_ITEM_X1 };
+    static const int CY[4] = { JQ_NAV_ITEM_Y0, JQ_NAV_ITEM_Y0,
+                               JQ_NAV_ITEM_Y1, JQ_NAV_ITEM_Y1 };
+    for (int i = 0; i < 4; i++) {
+        int dx = x - CX[i], dy = y - CY[i];
+        if (dx * dx + dy * dy <= 34 * 34) return ITEM[i];
+        if (dx >= -36 && dx <= 36 && dy >= 28 && dy <= 46)
+            return ITEM[i]; /* rotulo tambem toca */
+    }
+    if (jq_nav_in_rrect(x, y, JQ_NAV_VOLTAR_X0 - 4, JQ_NAV_VOLTAR_Y0 - 4,
+                        JQ_NAV_VOLTAR_X1 + 4, JQ_NAV_VOLTAR_Y1 + 4, 13))
+        return JQ_NAV_HOME;
+    return JQ_NAV_NONE;
+}
+
+/* Voltar de subpagina: quem veio do Menu volta pro Menu. */
+static inline jq_nav_t jq_nav_back(int veio_do_menu) {
+    return veio_do_menu ? JQ_NAV_MENU : JQ_NAV_HOME;
+}

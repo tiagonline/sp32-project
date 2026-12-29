@@ -180,6 +180,53 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     também foi provada. Limite: detecção real do cabo, toque e
     percentual só provam na placa pareada.
 
+17. **Tela Clima por condição (28/12/2026, pedido do Ti)**: a tela
+    de clima varia com o dado real do Open-Meteo — sol (solzão com
+    raios e Juca de óculos de sol), nublado (cinzento, nuvenzonas
+    cobrindo o sol), chuva (nuvens carregadas, gotas animadas e
+    guarda-chuva aberto) e noite (lua crescente e estrelas).
+    Seleção pura `jq_clima_scene()` em `jq_sky.h`: chuva manda mesmo
+    à noite, depois noite (`is_day`, ou relógio se faltar), nublado
+    de dia, resto sol; sem rede mantém a arte base com "SEM REDE"
+    na plaquinha. Plaquinha de dados e título não tingem, pra
+    legibilidade em todas. Screenshots
+    `custom/sim-clima-{sol,nublado,chuva,noite}-redonda.png`
+    (`JQ_SIM_PAGE=clima JQ_SIM_CLIMA=<variante>`, com dado de
+    exemplo e sem rede). Limite: dado real só prova na placa.
+
+18. **Navegação Home/Menu (28/12/2026, desenho do Ti)**: Home limpa
+    sobre a arte original do pomar céu vivo intacta — só duas
+    bolinhas pequenas embaixo, mesmo estilo vaga-lume dos
+    ícones: coraçãozinho 8-bit rosa (Cuidar) e Menu ao lado,
+    sem escrito embaixo (toque continua generoso). O Menu tem fundo igual ao de
+    fora (mesmo pomar céu vivo, chuva/vaga-lumes inclusive) e os
+    mesmos ícones que ficavam na Home, maiores, em grade 2×2 —
+    Agenda, Luzes, Clima, Fidgets — com título e Voltar em
+    pílula. Voltar de subpágina (seta, swipe ou VOLTAR do menu de
+    fidgets) retorna ao Menu quando veio dele, senão pra Home.
+    Carinho no Juquinha, luinha AOD, conversa interrompendo,
+    sono/carregamento (também a partir do Menu) intactos. Lógica
+    pura de toque em `jq_status.h` (`jq_nav_home_hit/menu_hit/back`,
+    geometria compartilhada desenho/toque), asserts em
+    `test_status.c` (12 suítes verdes). Screenshots
+    `custom/sim-home-nav-redonda.png` e `custom/sim-menu-nav-redonda.png`
+    (`JQ_SIM_PAGE=home|menu`; `fidgets` continua abrindo o menu
+    de ícones dos fidgets).
+
+19. **Temperatura no cenário (29/12/2026, pedido do Ti)**: Home e
+    Menu mudam gradual com a temperatura real (`s_wx.temp_c`).
+    Frio cheio a 8 °C ou menos, sumindo aos 18 °C: cenário puxa
+    azulado, Juca solta fumacinha de respiração e treme de leve.
+    Entre 18 e 28 °C, cenário normal. Calor nasce depois dos
+    28 °C e fica cheio aos 35 °C: cenário puxa dourado, sol com
+    halo mais forte, Juca suando e de língua pra fora. Chuva e
+    noite atenuam o calor; noite reforça o frio; sem dado de
+    clima, nenhum efeito. Fatores puros `jq_temp_cold/heat/effect()`
+    em `jq_sky.h`, asserts em `test_sky.c` (12 suítes verdes).
+    Screenshots `custom/sim-temp-{8,24,38}-redonda.png` (Home às
+    12h) e `sim-temp-menu-38-redonda.png` (`JQ_SIM_TEMP=<°C>`).
+    Limite: temperatura real só prova na placa pareada.
+
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
 - **Jeito fácil (firmware oficial, sem compilar)**: web flasher
