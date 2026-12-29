@@ -5,7 +5,9 @@
 
 typedef enum { JQI_AGENDA, JQI_LUZ, JQI_SOL, JQI_BOLHAS, JQI_CORACAO, JQI_MENU,
                JQI_COMIDA, JQI_GOTA, JQI_BOLA, JQI_LIVRO, JQI_CRUZ, JQI_LUA,
-               JQI_VOLTAR, JQI_NADA } jq_icon_t;
+               JQI_VOLTAR, JQI_ENGRENAGEM, JQI_RELOGIO, JQI_ALTOFALANTE,
+               JQI_WIFI, JQI_VIBRACAO, JQI_NOTA, JQI_BLUETOOTH,
+               JQI_BATERIA, JQI_INFO, JQI_NADA } jq_icon_t;
 
 static inline float ui_min(float a, float b) { return a < b ? a : b; }
 static inline float ui_max(float a, float b) { return a > b ? a : b; }
@@ -83,6 +85,64 @@ static inline float ui_icon(jq_icon_t k, float x, float y) {
         d = ui_seg(x, y, -6, 0, 7, 0, 1.6f);
         d = ui_min(d, ui_seg(x, y, -6, 0, -0.5f, -5.5f, 1.6f));
         return ui_min(d, ui_seg(x, y, -6, 0, -0.5f, 5.5f, 1.6f));
+    case JQI_ENGRENAGEM: { /* aro com dentes e furo no meio */
+        d = ui_circle(x, y, 6.2f);
+        for (int i = 0; i < 8; i++) {
+            static const float C[8] = { 1, .707f, 0, -.707f, -1, -.707f, 0, .707f };
+            float c = C[i], sn = C[(i + 6) & 7];
+            d = ui_min(d, ui_seg(x, y, c * 6.0f, sn * 6.0f,
+                                 c * 9.2f, sn * 9.2f, 1.7f));
+        }
+        return ui_max(d, -ui_circle(x, y, 2.8f));
+    }
+    case JQI_RELOGIO:
+        d = fabsf(ui_circle(x, y, 8.2f)) - 1.5f;
+        d = ui_min(d, ui_seg(x, y, 0, 0, 0, -5.5f, 1.4f));
+        return ui_min(d, ui_seg(x, y, 0, 0, 4.2f, 2.2f, 1.4f));
+    case JQI_ALTOFALANTE:
+        d = ui_box(x + 5.5f, y, 2.2f, 3.2f, 0.8f);
+        d = ui_min(d, ui_max(ui_max(-(x + 3.5f), x - 2.0f),
+                             (fabsf(y) - (5.2f + 0.65f * x)) * 0.83f));
+        d = ui_min(d, ui_max(fabsf(ui_circle(x + 1, y, 6.5f)) - 1.1f,
+                             -(x - 1.0f))); /* so o arco da direita */
+        return ui_min(d, ui_max(fabsf(ui_circle(x + 1, y, 9.3f)) - 1.1f,
+                                -(x - 3.0f)));
+    case JQI_WIFI:
+        d = ui_circle(x, y - 6.5f, 1.9f); /* pontinho embaixo */
+        for (int i = 0; i < 3; i++) {
+            float r = 4.6f + i * 3.1f;
+            float arco = ui_max(fabsf(ui_circle(x, y - 6.5f, r)) - 1.15f,
+                                y - (3.0f - i * 0.4f));
+            d = ui_min(d, arco);
+        }
+        return d;
+    case JQI_VIBRACAO:
+        d = ui_box(x, y, 3.4f, 7.5f, 1.6f);
+        d = ui_min(d, ui_seg(x, y, -7.5f, -4.5f, -7.5f, 4.5f, 1.2f));
+        d = ui_min(d, ui_seg(x, y, 7.5f, -4.5f, 7.5f, 4.5f, 1.2f));
+        d = ui_min(d, ui_seg(x, y, -10.0f, -2.5f, -10.0f, 2.5f, 1.1f));
+        return ui_min(d, ui_seg(x, y, 10.0f, -2.5f, 10.0f, 2.5f, 1.1f));
+    case JQI_NOTA:
+        d = ui_circle(x + 4.5f, y - 6.5f, 3.4f);
+        d = ui_min(d, ui_circle(x - 4.5f, y - 8.0f, 3.4f));
+        d = ui_min(d, ui_seg(x, y, -1.2f, 6.5f, -1.2f, -7.5f, 1.3f));
+        d = ui_min(d, ui_seg(x, y, 7.8f, 8.0f, 7.8f, -6.0f, 1.3f));
+        return ui_min(d, ui_seg(x, y, -1.2f, -7.5f, 7.8f, -6.0f, 1.7f));
+    case JQI_BLUETOOTH:
+        d = ui_seg(x, y, 0, -9, 0, 9, 1.5f);
+        d = ui_min(d, ui_seg(x, y, 0, -9, 6, -4.5f, 1.5f));
+        d = ui_min(d, ui_seg(x, y, 6, -4.5f, -4.5f, 4.5f, 1.5f));
+        d = ui_min(d, ui_seg(x, y, -4.5f, -4.5f, 6, 4.5f, 1.5f));
+        return ui_min(d, ui_seg(x, y, 6, 4.5f, 0, 9, 1.5f));
+    case JQI_BATERIA:
+        d = ui_max(ui_box(x + 1, y, 8.2f, 5.2f, 1.6f),
+                   -ui_box(x + 1, y, 6.2f, 3.2f, 0.8f));
+        d = ui_min(d, ui_box(x - 8.6f, y, 1.2f, 2.4f, 0.8f));
+        return ui_min(d, ui_box(x + 3.6f, y, 3.4f, 3.2f, 0.8f));
+    case JQI_INFO:
+        d = fabsf(ui_circle(x, y, 8.4f)) - 1.5f;
+        d = ui_min(d, ui_circle(x, y + 4.8f, 1.7f));
+        return ui_min(d, ui_seg(x, y, 0, -1.2f, 0, 5.5f, 1.6f));
     default:
         return d;
     }

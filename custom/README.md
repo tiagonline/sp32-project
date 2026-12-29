@@ -983,3 +983,51 @@ toque e céu/temperatura reais só provam na placa pareada;
 animação de apertar quase não aparece no fluxo normal porque a
 navegação acontece já no toque pra baixo (entrada e flutuação
 funcionam).
+
+## Menu 5 bolinhas + Configs (29/12/2026, desenho aprovado pelo Ti)
+
+Sem commit nesta etapa — screenshots pro Ti julgar. Menu com 5
+bolinhas do mesmo tamanho alinhadas 3+2 (Agenda, Luzes, Clima,
+Fidgets, Configs engrenagem cinza suave), ícones sem mudar,
+voltar bolinha separada embaixo. Configs é lista rolável
+(arrastar rola sem disparar controle; slider acompanha o dedo;
+toque curto aplica no soltar; swipe da borda e bolinha voltar
+retornam ao Menu) de cartões escuros sobre o céu dos menus
+suaves, com glifos minúsculos novos na fonte pixel.
+
+Itens chamando o SDK de verdade (`cfg_apply`/`cfg_refresh` no
+renderer, estado relido a cada frame): tempo de tela stepper
+oficial (nunca/10 s/30 s/1/2/5 min), dormir quando carregado,
+brilho slider 10–100, volume slider 0–100, alto-falante toggle,
+Wi-Fi status+toggle (linha abre lista de redes do
+`muse_wifi_scan`; aberta conecta via `muse_settings_set_wifi`,
+com senha avisa "Senha pelo celular" — sem teclado nesta
+entrega), vibração toggle (gateia também o motor GPIO16 dos
+fidgets), sons dos fidgets toggle próprio salvo (NVS
+`juquinha/fidget_snd` na placa; arquivo `<JQ_SIM_SAVE>.configs`
+ou `JQ_SIM_CONFIGS` no simulador), Bluetooth status+toggle (`muse_ble_phone_setup`), Bateria e
+Sobre só status (versão de `esp_app_get_description`).
+
+Sono reconciliado: o tempo de tela do usuário manda — nunca não
+dorme sozinho nem desliga; timeout entra no sono econômico;
+carregado no cabo com "dormir quando carregado" desligado segura
+a tela; corte de energia na bateria = max(150 s, timeout +
+120 s) de inatividade, só já dormindo e só na placa; fidget cai
+pro AOD pelo mesmo tempo (nunca = não cai). Conversa/popup/
+arrastar continuam segurando acordado. Lógica pura em
+`include/jq_configs.h` (geometria/scroll/slider/stepper/hit/
+sono) + `tests/test_configs.c`; ícones novos em `jq_ui.h`
+(engrenagem, relógio, alto-falante, Wi-Fi, vibração, nota,
+Bluetooth, bateria, info). 14 suítes verdes
+(`gcc -std=c11 -Wall -Wextra -Werror`), `install_v3.sh`
+idempotente (copia `jq_configs.h`), build do simulador OK.
+
+Screenshots reais 466×466 com máscara redonda conferidos contra
+os mockups aprovados: `sim-menu-5-bolinhas-redonda.png`,
+`sim-configs-topo-redonda.png`, `sim-configs-rolada-redonda.png`
+e `sim-configs-wifi-redonda.png` (`JQ_SIM_PAGE=menu|configs|wifi`,
+`JQ_SIM_CONFIGS_SCROLL=278` no fim da lista; padrões do stub do
+simulador: tempo 2 min, brilho 75, volume 60,
+Wi-Fi desligado). Toque de cenário do simulador não chega ao
+canvas (nem na Agenda, pré-existente): toque contínuo, Wi-Fi
+real, brilho/volume/vibração e scan só provam na placa.

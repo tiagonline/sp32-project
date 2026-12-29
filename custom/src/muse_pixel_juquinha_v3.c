@@ -130,6 +130,17 @@
  * noite reforca o frio; sem dado, nenhum efeito. Fatores puros
  * jq_temp_cold/heat/effect() em jq_sky.h.
  *   JQ_SIM_TEMP=8|24|38 (forca a temperatura, screenshot)
+ * Menu 5 bolinhas + Configs (29/12/2026, desenho aprovado pelo Ti):
+ * Menu alinhado 3+2 do mesmo tamanho (Agenda/Luzes/Clima/Fidgets/
+ * Configs, icones sem mudar) e tela Configs rolavel estilo menus
+ * suaves chamando muse_settings_* de verdade (tempo de tela, dormir
+ * quando carregado, brilho, volume, alto-falante, Wi-Fi com lista de
+ * redes, vibracao, sons dos fidgets salvo proprio, Bluetooth,
+ * Bateria e Sobre em status). O tempo de tela do usuario
+ * manda no sono economico (nunca = nao dorme sozinho; corte de
+ * energia na bateria = max(150 s, timeout + 120 s); carregado com
+ * "dormir quando carregado" desligado segura a tela acesa).
+ *   JQ_SIM_PAGE=configs|wifi  JQ_SIM_CONFIGS_SCROLL=<px logicos>
  */
 #define _POSIX_C_SOURCE 200809L
 #include "muse_pixel.h"
@@ -147,6 +158,11 @@
 #include "jq_sky.h"
 #include "jq_ui.h"
 #include "jq_status.h"
+#include "jq_configs.h"
+#include "muse_settings.h"
+#include "muse_wifi.h"
+#include "muse_ble.h"
+#include "esp_app_desc.h"
 #ifdef ESP_PLATFORM
 #include "driver/gpio.h"
 #include "muse_input.h" /* muse_input_request_power_off */
@@ -169,7 +185,7 @@ enum { PAGE_HOME = 0, PAGE_ESCUTA, PAGE_RESPONDENDO, PAGE_AGENDA,
        PAGE_ZIPER, PAGE_MENU, PAGE_NEWTON, PAGE_BOLHAS, PAGE_DINO,
        PAGE_CUIDAR, PAGE_BRINCAR, PAGE_ESTUDAR, PAGE_COMER, PAGE_BANHO,
        PAGE_SAUDE, PAGE_DORMIR, PAGE_SONO, PAGE_AOD, PAGE_CARREGANDO,
-       PAGE_NAVEGACAO, PAGE_COUNT };
+       PAGE_NAVEGACAO, PAGE_CONFIGS, PAGE_WIFI, PAGE_COUNT };
 enum { ENV_DIA = 0, ENV_NOITE, ENV_CHUVA };
 enum { D_NEUTRO, D_FELIZ, D_PISCANDO, D_OUVINDO, D_FALA0, D_FALA1, D_FALA2,
        D_FALA3, D_PUTO, D_SARCASTICO, D_CHORO, D_SONO, D_FOME, D_COUNT };
@@ -225,6 +241,124 @@ static int s_usb, s_charge_done;      /* cabo plugado / carga terminou */
 static int s_charge_dismissed;        /* toque dispensou: so replugar volta */
 static int s_charge_forced;           /* JQ_SIM_PAGE=carregando/CHARGING */
 
+/* Configs: estado lido do SDK (muse_settings_*) + toggle proprio
+ * dos sons dos fidgets, salvo em NVS (placa) / arquivo (simulador). */
+static int s_cfg_scroll;
+static int s_cfg_sleep_s = 30, s_cfg_sleep_charged = 1;
+static int s_cfg_brightness = 75, s_cfg_volume = 60, s_cfg_speaker = 1;
+static int s_cfg_wifi_on, s_cfg_haptics = 1, s_cfg_sons = 1;
+static int s_cfg_ble_on;
+static muse_wifi_status_t s_cfg_wifi;
+static muse_ble_status_t s_cfg_ble;
+static int s_cfg_dragging, s_cfg_drag_y, s_cfg_drag_scroll, s_cfg_moved;
+static jq_cfg_item_t s_cfg_slider_item = JQ_CFG_NONE;
+static char s_cfg_wifi_msg[40]; /* aviso da lista de redes */
+static muse_wifi_ap_t s_cfg_aps[6];
+static char s_cfg_val[JQ_CFG_COUNT][28]; /* valor/status de cada linha */
+static int s_cfg_ap_count;
+static uint32_t s_cfg_ap_gen;
+
+static void cfg_sons_load(void) {
+#ifdef ESP_PLATFORM
+    nvs_handle_t h;
+    uint8_t v = 1;
+    if (nvs_open("juquinha", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_u8(h, "fidget_snd", &v) == ESP_OK) s_cfg_sons = v != 0;
+        nvs_close(h);
+    }
+#else
+    const char *path = getenv("JQ_SIM_CONFIGS");
+    char buf[512];
+    if (!path) {
+        const char *save = getenv("JQ_SIM_SAVE");
+        if (!save) return;
+        snprintf(buf, sizeof buf, "%s.configs", save);
+        path = buf;
+    }
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    int v = 1;
+    if (fscanf(f, "sons=%d", &v) == 1) s_cfg_sons = v != 0;
+    fclose(f);
+#endif
+}
+static void cfg_sons_save(void) {
+#ifdef ESP_PLATFORM
+    nvs_handle_t h;
+    if (nvs_open("juquinha", NVS_READWRITE, &h) == ESP_OK) {
+        if (nvs_set_u8(h, "fidget_snd", (uint8_t)(s_cfg_sons != 0)) == ESP_OK)
+            nvs_commit(h);
+        nvs_close(h);
+    }
+#else
+    const char *path = getenv("JQ_SIM_CONFIGS");
+    char buf[512];
+    if (!path) {
+        const char *save = getenv("JQ_SIM_SAVE");
+        if (!save) return;
+        snprintf(buf, sizeof buf, "%s.configs", save);
+        path = buf;
+    }
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, "sons=%d\n", s_cfg_sons != 0);
+    fclose(f);
+#endif
+}
+/* Le o estado real do SDK; chamado no render (barato: escalares +
+ * copia de status), entao ajuste feito pelo celular aparece aqui. */
+static void cfg_refresh(void) {
+    s_cfg_sleep_s = muse_settings_sleep_s();
+    s_cfg_sleep_charged = muse_settings_sleep_when_charged();
+    s_cfg_brightness = muse_settings_brightness();
+    s_cfg_volume = muse_settings_volume();
+    s_cfg_speaker = muse_settings_speaker_on();
+    s_cfg_wifi_on = muse_settings_wifi_on();
+    s_cfg_haptics = muse_settings_haptics();
+    s_cfg_ble_on = muse_settings_ble_on();
+    muse_wifi_status(&s_cfg_wifi);
+    muse_ble_status(&s_cfg_ble);
+    if (s_cfg_sleep_s <= 0)
+        snprintf(s_cfg_val[JQ_CFG_TEMPO], 28, "nunca");
+    else if (s_cfg_sleep_s < 60)
+        snprintf(s_cfg_val[JQ_CFG_TEMPO], 28, "%d s", s_cfg_sleep_s);
+    else if (s_cfg_sleep_s % 60 == 0)
+        snprintf(s_cfg_val[JQ_CFG_TEMPO], 28, "%d min",
+                 s_cfg_sleep_s / 60);
+    else
+        snprintf(s_cfg_val[JQ_CFG_TEMPO], 28, "%d s", s_cfg_sleep_s);
+    snprintf(s_cfg_val[JQ_CFG_BRILHO], 28, "%d%%", s_cfg_brightness);
+    snprintf(s_cfg_val[JQ_CFG_VOLUME], 28, "%d%%", s_cfg_volume);
+    snprintf(s_cfg_val[JQ_CFG_WIFI], 28, "%.18s",
+             !s_cfg_wifi_on ? "desligado"
+             : s_cfg_wifi.state == MUSE_WIFI_CONNECTED
+                   ? (s_cfg_wifi.ssid[0] ? s_cfg_wifi.ssid : "conectado")
+             : s_cfg_wifi.state == MUSE_WIFI_CONNECTING ? "conectando"
+             : s_cfg_wifi.state == MUSE_WIFI_FAILED ? "falhou"
+             : s_cfg_wifi.state == MUSE_WIFI_NOT_NEARBY ? "longe"
+             : "sem rede");
+    snprintf(s_cfg_val[JQ_CFG_BLUETOOTH], 28, "%s",
+             !s_cfg_ble_on ? "desligado"
+             : s_cfg_ble.state == MUSE_BLE_CONNECTED ? "conectado"
+             : s_cfg_ble.state == MUSE_BLE_ADVERTISING ? "procurando"
+             : "ligado");
+    if (s_battery_pct >= 0)
+        snprintf(s_cfg_val[JQ_CFG_BATERIA], 28, "%d%%%s", s_battery_pct,
+                 s_charging ? " cabo" : "");
+    else
+        snprintf(s_cfg_val[JQ_CFG_BATERIA], 28, "sem leitura");
+    snprintf(s_cfg_val[JQ_CFG_SOBRE], 28, "%s",
+             esp_app_get_description()->version);
+    if (s_page == PAGE_WIFI) {
+        uint32_t gen = s_cfg_ap_gen;
+        int n = muse_wifi_scan_results(s_cfg_aps, 6, &gen);
+        if (gen != s_cfg_ap_gen || n != s_cfg_ap_count) {
+            s_cfg_ap_gen = gen;
+            s_cfg_ap_count = n < 0 ? 0 : n > 6 ? 6 : n;
+        }
+    }
+}
+
 static int s_ui_page = -1;
 static float s_ui_t0, s_press_t = -10.0f;
 static int s_press_x, s_press_y;
@@ -237,15 +371,17 @@ static const struct { int x, y, scale_pct; } PLACE[PAGE_COUNT] = {
     { 0, 0, 100 }, { 0, 0, 100 }, { 56, 62, 86 }, { 0, 0, 100 },
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
     { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 }, { 0, 0, 100 },
+    { 0, 0, 100 }, { 0, 0, 100 },
 };
 
-/* itens do Menu: mesmos icones vaga-lume que ficavam na Home,
- * maiores, em grade 2x2 (geometria/toque em jq_status.h) */
-static const struct { int x, y, page; const char *label; } NAV_ITEMS[4] = {
+/* itens do Menu: 5 bolinhas do mesmo tamanho alinhadas 3+2, icones
+ * sem mudar (geometria/toque em jq_status.h, desenho do Ti 29/12) */
+static const struct { int x, y, page; const char *label; } NAV_ITEMS[5] = {
     { JQ_NAV_ITEM_X0, JQ_NAV_ITEM_Y0, PAGE_AGENDA, "AGENDA" },
     { JQ_NAV_ITEM_X1, JQ_NAV_ITEM_Y0, PAGE_LUZES, "LUZES" },
-    { JQ_NAV_ITEM_X0, JQ_NAV_ITEM_Y1, PAGE_CLIMA, "CLIMA" },
-    { JQ_NAV_ITEM_X1, JQ_NAV_ITEM_Y1, PAGE_MENU, "FIDGETS" },
+    { JQ_NAV_ITEM_X2, JQ_NAV_ITEM_Y0, PAGE_CLIMA, "CLIMA" },
+    { JQ_NAV_ITEM_X3, JQ_NAV_ITEM_Y1, PAGE_MENU, "FIDGETS" },
+    { JQ_NAV_ITEM_X4, JQ_NAV_ITEM_Y1, PAGE_CONFIGS, "CONFIGS" },
 };
 static int s_from_menu; /* subpagina veio do Menu: voltar retorna a ele */
 static int nav_dest_page(jq_nav_t d) {
@@ -254,7 +390,8 @@ static int nav_dest_page(jq_nav_t d) {
          : d == JQ_NAV_AGENDA ? PAGE_AGENDA
          : d == JQ_NAV_LUZES ? PAGE_LUZES
          : d == JQ_NAV_CLIMA ? PAGE_CLIMA
-         : d == JQ_NAV_FIDGETS ? PAGE_MENU : PAGE_HOME;
+         : d == JQ_NAV_FIDGETS ? PAGE_MENU
+         : d == JQ_NAV_CONFIGS ? PAGE_CONFIGS : PAGE_HOME;
 }
 /* botoes de cuidado: cada um mostra a barrinha do que ele cuida */
 static const struct { int x, y; jq_event_t ev; const char *label, *done; } CARE[6] = {
@@ -335,7 +472,35 @@ static const char *glyph(char c) {
     case '-': return "       ###         ";
     case ',': return "              #  # ";
     case '^': return " #  # #            ";
-    case '<': return "  #  #   #     #    #"; /* placeholder, voltar usa desenho */
+    case '<': return "  #  #  #    #    #";
+    case '>': return "#    #    #  #  #  ";
+    /* minusculas 3x5 (rotulos das Configs, como no mockup) */
+    case 'a': return "    ##    #  ##  ##";
+    case 'b': return "#   ##  # # # # ## ";
+    case 'c': return "     ## #   #    ##";
+    case 'd': return "  #  ## # # # #  ##";
+    case 'e': return "    ##  ### ##   ##";
+    case 'f': return " ##  #  ###  #   # ";
+    case 'g': return "     ## # #  ## ## ";
+    case 'h': return "#   ##  # # # # # #";
+    case 'i': return " #      ##   #  ###";
+    case 'j': return "  #      ##   # # #";
+    case 'k': return "#   # # ##  # # # #";
+    case 'l': return "##   #   #   #  ###";
+    case 'm': return "    ### ### # # # #";
+    case 'n': return "    ##  # # # # # #";
+    case 'o': return "    ##  # # # # ## ";
+    case 'p': return "    ##  # # ##  #  ";
+    case 'q': return "     ## # #  ##   #";
+    case 'r': return "    # # ##  #   #  ";
+    case 's': return "     ## #     # ## ";
+    case 't': return " #   #  ###  #   ##";
+    case 'u': return "    # # # # # #  ##";
+    case 'v': return "    # # # # # #  # ";
+    case 'w': return "    # # # # ### ###";
+    case 'x': return "    # #  #  # # # #";
+    case 'y': return "    # # # #  ## ## ";
+    case 'z': return "    ###   #  #  ###";
     default:  return "                   ";
     }
 }
@@ -487,7 +652,9 @@ static void goto_page(int page) {
                  : page == PAGE_AGENDA ? JQ_SCREEN_AGENDA
                  : page == PAGE_LUZES ? JQ_SCREEN_LIGHTS
                  : page == PAGE_CLIMA ? JQ_SCREEN_WEATHER
-                 : page == PAGE_MENU || page == PAGE_NAVEGACAO ? JQ_SCREEN_NAV
+                 : page == PAGE_MENU || page == PAGE_NAVEGACAO
+                   || page == PAGE_CONFIGS || page == PAGE_WIFI
+                   ? JQ_SCREEN_NAV
                  : page == PAGE_AOD || page == PAGE_SONO
                    || page == PAGE_CARREGANDO ? JQ_SCREEN_AOD
                  : JQ_SCREEN_HOME);
@@ -620,6 +787,7 @@ static void ensure_init(void) {
     read_clock(); read_date(); pick_env();
     jq_init(&s_jq, s_hour); jq_lipsync_init(&s_ls); s_init = 1;
     pet_load();
+    cfg_sons_load();
     jq_fidgets_init(&s_fg);
     s_fg.last_touch_ms = FG_EPOCH_MS;
     { const char *fg = getenv("JQ_SIM_FIDGET");
@@ -750,6 +918,8 @@ static void ensure_init(void) {
           s_charging = 1; s_usb = 1; s_charge_forced = 1;
       }
     }
+    { const char *cs = getenv("JQ_SIM_CONFIGS_SCROLL");
+      if (cs) s_cfg_scroll = jq_cfg_scroll_clamp(atoi(cs)); }
     const char *pg = getenv("JQ_SIM_PAGE");
     if (pg) {
         int p = !strcmp(pg, "escuta") ? PAGE_ESCUTA
@@ -779,6 +949,8 @@ static void ensure_init(void) {
               : !strcmp(pg, "dormir") ? PAGE_DORMIR
               : !strcmp(pg, "sono") ? PAGE_SONO
               : !strcmp(pg, "carregando") ? PAGE_CARREGANDO
+              : !strcmp(pg, "configs") ? PAGE_CONFIGS
+              : !strcmp(pg, "wifi") ? PAGE_WIFI
               : !strcmp(pg, "aod") ? PAGE_AOD : PAGE_HOME;
         if (p == PAGE_CARREGANDO) { /* screenshot: carregando forcado */
             s_charging = 1; s_usb = 1; s_charge_forced = 1;
@@ -957,6 +1129,130 @@ static int hush_reply(void) {
     return 1;
 }
 
+/* Configs: aplicar um toque num controle chamando o SDK de verdade.
+ * O estado da tela vem de cfg_refresh() no render seguinte. */
+static void cfg_apply(jq_cfg_hit_t hit) {
+    cfg_refresh();
+    switch (hit.item) {
+    case JQ_CFG_TEMPO:
+        if (hit.kind == JQ_CFG_HIT_MINUS || hit.kind == JQ_CFG_HIT_PLUS)
+            muse_settings_set_sleep_s(jq_cfg_sleep_step(
+                s_cfg_sleep_s, hit.kind == JQ_CFG_HIT_PLUS ? 1 : -1));
+        break;
+    case JQ_CFG_DORMIR_CARREGADO:
+        if (hit.kind == JQ_CFG_HIT_TOGGLE)
+            muse_settings_set_sleep_when_charged(!s_cfg_sleep_charged);
+        break;
+    case JQ_CFG_BRILHO:
+        if (hit.kind == JQ_CFG_HIT_SLIDER)
+            muse_settings_set_brightness(hit.slider_pct);
+        break;
+    case JQ_CFG_VOLUME:
+        if (hit.kind == JQ_CFG_HIT_SLIDER)
+            muse_settings_set_volume(hit.slider_pct);
+        break;
+    case JQ_CFG_ALTOFALANTE:
+        if (hit.kind == JQ_CFG_HIT_TOGGLE)
+            muse_settings_set_speaker_on(!s_cfg_speaker);
+        break;
+    case JQ_CFG_WIFI:
+        if (hit.kind == JQ_CFG_HIT_TOGGLE)
+            muse_settings_set_wifi_on(!s_cfg_wifi_on);
+        else if (hit.kind == JQ_CFG_HIT_ROW) {
+            s_cfg_wifi_msg[0] = '\0';
+            s_cfg_ap_count = 0;
+            goto_page(PAGE_WIFI);
+            if (s_cfg_wifi_on) muse_wifi_scan();
+        }
+        break;
+    case JQ_CFG_VIBRACAO:
+        if (hit.kind == JQ_CFG_HIT_TOGGLE)
+            muse_settings_set_haptics(!s_cfg_haptics);
+        break;
+    case JQ_CFG_SONS:
+        if (hit.kind == JQ_CFG_HIT_TOGGLE) {
+            s_cfg_sons = !s_cfg_sons;
+            cfg_sons_save();
+        }
+        break;
+    case JQ_CFG_BLUETOOTH:
+        if (hit.kind == JQ_CFG_HIT_TOGGLE)
+            muse_ble_phone_setup(!s_cfg_ble_on);
+        break;
+    default:
+        break; /* Bateria/Sobre: so status */
+    }
+    cfg_refresh();
+}
+
+/* Toque nas Configs e na lista de redes: arrastar rola (sem disparar
+ * controle), slider acompanha o dedo, toque curto aplica no soltar,
+ * swipe da borda esquerda e bolinha voltar retornam. */
+static void cfg_touch(int phase, int lx, int ly, uint32_t now) {
+    static jq_cfg_hit_t down_hit;
+    static int down_x, down_y;
+    if (jq_swipe_back_touch(&s_swipe, (jq_touch_phase_t)phase, lx, ly, now)) {
+        s_cfg_dragging = 0;
+        goto_page(s_page == PAGE_WIFI ? PAGE_CONFIGS : PAGE_NAVEGACAO);
+        return;
+    }
+    int dx = lx - JQ_NAV_VOLTAR_CX, dy = ly - JQ_NAV_VOLTAR_CY;
+    if (phase == 0 && dx * dx + dy * dy
+            <= JQ_NAV_VOLTAR_HIT_R * JQ_NAV_VOLTAR_HIT_R) {
+        s_cfg_dragging = 0;
+        goto_page(s_page == PAGE_WIFI ? PAGE_CONFIGS : PAGE_NAVEGACAO);
+        return;
+    }
+    if (s_page == PAGE_WIFI) {
+        if (phase == 0 && lx >= JQ_CFG_LIST_X0 && lx <= JQ_CFG_LIST_X1
+            && ly >= 52 && ly < 52 + 6 * 36) {
+            int i = (ly - 52) / 36;
+            if ((ly - 52) % 36 < 30 && i < s_cfg_ap_count) {
+                if (s_cfg_aps[i].secure) {
+                    /* sem teclado nesta entrega: honesto, nao inventa */
+                    snprintf(s_cfg_wifi_msg, sizeof s_cfg_wifi_msg,
+                             "Senha pelo celular");
+                } else {
+                    muse_settings_set_wifi(s_cfg_aps[i].ssid, "");
+                    snprintf(s_cfg_wifi_msg, sizeof s_cfg_wifi_msg,
+                             "Conectando...");
+                }
+            }
+        }
+        return;
+    }
+    if (phase == 0) {
+        down_x = lx; down_y = ly;
+        down_hit = jq_cfg_hit(lx, ly, s_cfg_scroll);
+        s_cfg_dragging = 1;
+        s_cfg_drag_y = ly;
+        s_cfg_drag_scroll = s_cfg_scroll;
+        s_cfg_moved = 0;
+        s_cfg_slider_item = down_hit.kind == JQ_CFG_HIT_SLIDER
+                          ? down_hit.item : JQ_CFG_NONE;
+        if (s_cfg_slider_item != JQ_CFG_NONE) cfg_apply(down_hit);
+    } else if (phase == 1 && s_cfg_dragging) {
+        if (s_cfg_slider_item != JQ_CFG_NONE) {
+            jq_cfg_hit_t hit = { s_cfg_slider_item, JQ_CFG_HIT_SLIDER,
+                                 jq_cfg_slider_value(s_cfg_slider_item, lx) };
+            cfg_apply(hit);
+        } else {
+            if (abs(ly - down_y) > 6 || abs(lx - down_x) > 10)
+                s_cfg_moved = 1;
+            if (s_cfg_moved)
+                s_cfg_scroll = jq_cfg_scroll_drag(s_cfg_drag_scroll,
+                                                  ly - s_cfg_drag_y);
+        }
+    } else if (phase == 2) {
+        if (s_cfg_dragging && !s_cfg_moved
+            && s_cfg_slider_item == JQ_CFG_NONE
+            && down_hit.kind != JQ_CFG_HIT_NONE)
+            cfg_apply(down_hit);
+        s_cfg_dragging = 0;
+        s_cfg_slider_item = JQ_CFG_NONE;
+    }
+}
+
 void juquinha_ui_touch(int phase, int sx, int sy) {
     ensure_init();
     int lx = sx * JQ_ART_W / 466, ly = sy * JQ_ART_W / 466;
@@ -983,6 +1279,10 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
     }
     if (s_page == PAGE_AOD) {
         if (phase == 0) goto_page(PAGE_HOME);
+        return;
+    }
+    if (s_page == PAGE_CONFIGS || s_page == PAGE_WIFI) {
+        cfg_touch(phase, lx, ly, now);
         return;
     }
     /* swipe voltar (Ti, 25/12): fidget -> menu; menu/subpagina -> home.
@@ -1240,6 +1540,7 @@ static void face_update(uint32_t dt_ms) {
 
 void muse_pixel_render(const muse_pose_t *p) {
     ensure_init();
+    cfg_refresh(); /* estado real das Configs (SDK) p/ desenho/sono */
     s_t = p->t;
     uint32_t dt_ms = (uint32_t)((p->t - s_last_t) * 1000.0f);
     if (dt_ms > 1000) dt_ms = 1000;
@@ -1297,7 +1598,7 @@ void muse_pixel_render(const muse_pose_t *p) {
         int buzz = jq_haptic_ms(ev);
         if (buzz && fg_now_ms() - last_buzz > (uint32_t)buzz + 25) {
             last_buzz = fg_now_ms();
-            juquinha_vibrate(buzz);
+            if (s_cfg_haptics) juquinha_vibrate(buzz);
         }
         if (ev) {
             static int16_t snd_buf[14400]; /* 900 ms a 16 kHz (nota) */
@@ -1308,12 +1609,16 @@ void muse_pixel_render(const muse_pose_t *p) {
                        ? jq_string_freq_hz[s_fg.guitar.last_note] : 0.0f;
             int n = jq_fidget_sound_from_events(ev, strength, freq,
                                                 16000, snd_buf, 14400);
-            if (n > 0) juquinha_fidget_sound_pcm(snd_buf, n, 16000);
+            if (n > 0 && s_cfg_sons)
+                juquinha_fidget_sound_pcm(snd_buf, n, 16000);
         }
     }
-    if ((s_page >= PAGE_BOLHA && s_page <= PAGE_DINO)
-        && jq_fidgets_timed_out(&s_fg, fg_now_ms()))
-        goto_page(PAGE_AOD); /* 2 min sem tocar: AOD, como o resto */
+    if (s_page >= PAGE_BOLHA && s_page <= PAGE_DINO
+        && s_cfg_sleep_s > 0
+        && fg_now_ms() - s_fg.last_touch_ms
+               > (uint32_t)s_cfg_sleep_s * 1000u)
+        goto_page(PAGE_AOD); /* tempo de tela do usuario manda; nunca
+                                = fidget nao cai sozinho */
     /* cartel de atividade: estado generico do SDK + cronometro do
      * proprio SDK (mode_t zera ao trocar de estado) */
     if (!s_act_forced) {
@@ -1359,7 +1664,8 @@ void muse_pixel_render(const muse_pose_t *p) {
         int calma = s_page == PAGE_HOME || s_page == PAGE_AGENDA
                  || s_page == PAGE_LUZES || s_page == PAGE_CLIMA
                  || s_page == PAGE_CUIDAR || s_page == PAGE_MENU
-                 || s_page == PAGE_NAVEGACAO
+                 || s_page == PAGE_NAVEGACAO || s_page == PAGE_CONFIGS
+                 || s_page == PAGE_WIFI
                  || s_page == PAGE_SONO || s_page == PAGE_AOD;
         jq_charge_action_t ca = jq_charge_decide(
             s_charging || s_charge_done, plugged,
@@ -1368,9 +1674,12 @@ void muse_pixel_render(const muse_pose_t *p) {
         if (ca == JQ_CHARGE_ENTER) goto_page(PAGE_CARREGANDO);
         else if (ca == JQ_CHARGE_EXIT) goto_page(PAGE_HOME);
     }
-    /* sono economico: 30 s sem interacao fora de conversa/fidget/jogo/
-     * cena de cuidado; na bateria, corte de energia aos 150 s (placa).
-     * AOD manual pela luinha continua sendo outra tela. */
+    /* sono economico reconciliado com as Configs: o tempo de tela do
+     * usuario manda (padrao 30 s; nunca = nao dorme sozinho), fora de
+     * conversa/fidget/jogo/cena; carregado com "dormir quando
+     * carregado" desligado segura a tela; na bateria, corte de
+     * energia em max(150 s, timeout + 120 s) (placa). AOD manual
+     * pela luinha continua sendo outra tela. */
     {
         int conversa = p->mode == MUSE_MODE_LISTENING
                     || p->mode == MUSE_MODE_THINKING
@@ -1379,14 +1688,17 @@ void muse_pixel_render(const muse_pose_t *p) {
         int elegivel = s_page == PAGE_HOME || s_page == PAGE_AGENDA
                     || s_page == PAGE_LUZES || s_page == PAGE_CLIMA
                     || s_page == PAGE_CUIDAR || s_page == PAGE_MENU
-                    || s_page == PAGE_NAVEGACAO;
+                    || s_page == PAGE_NAVEGACAO || s_page == PAGE_CONFIGS
+                    || s_page == PAGE_WIFI;
         int busy = conversa || (!elegivel && s_page != PAGE_SONO)
-                || s_popup_until > s_t;
-        jq_sleep_action_t act = jq_sleep_decide(s_t - s_last_interact, busy,
-                                                s_page == PAGE_SONO,
-                                                s_on_battery);
-        if (act == JQ_SLEEP_ENTER) goto_page(PAGE_SONO);
-        else if (act == JQ_SLEEP_POWEROFF && !s_poweroff_sent) {
+                || s_popup_until > s_t || s_cfg_dragging;
+        int hold_on = jq_cfg_hold_on(s_cfg_sleep_charged, s_usb,
+                                     s_charge_done, s_battery_pct);
+        jq_cfg_sleep_action_t act = jq_cfg_sleep_decide(
+            s_t - s_last_interact, busy, s_page == PAGE_SONO,
+            s_on_battery, s_cfg_sleep_s, hold_on);
+        if (act == JQ_CFG_SLEEP_ENTER) goto_page(PAGE_SONO);
+        else if (act == JQ_CFG_SLEEP_POWEROFF && !s_poweroff_sent) {
             s_poweroff_sent = 1;
 #ifdef ESP_PLATFORM
             muse_input_request_power_off(); /* corte so na placa */
@@ -3892,13 +4204,156 @@ static uint16_t ui_sky(float fx, float fy, int hx, int hy) {
     return px;
 }
 
-/* Menu geral: 2x2 + titulo + voltar. */
+/* Texto alinhado a esquerda (rotulos das Configs): x,y logicos do
+ * canto esquerdo/centro vertical, mesma fonte pixel do resto. */
+static uint16_t ui_text_left(uint16_t px, const char *s, int x, int y,
+                             int scale, int hx, int hy) {
+    int n = (int)strlen(s);
+    int w = n * 4 * scale - scale; /* largura em px de tela (466) */
+    return ui_text(px, s, x + w / 4, y, scale, hx, hy);
+}
+static uint16_t ui_rrect(uint16_t px, float fx, float fy, float x0, float y0,
+                         float x1, float y1, float r, uint16_t cor) {
+    float d = ui_box(fx - (x0 + x1) * 0.5f, fy - (y0 + y1) * 0.5f,
+                     (x1 - x0) * 0.5f, (y1 - y0) * 0.5f, r);
+    return ui_mix(px, cor, ui_cov(d));
+}
+
+/* Configs: lista rolavel de cartoes escuros sobre o ceu dos menus
+ * suaves (mockup aprovado 29/12). Controles chamam muse_settings_*
+ * no toque; aqui so desenha o estado lido por cfg_refresh(). */
+static uint16_t ui_configs_pixel(int hx, int hy) {
+    static const char *const LB[JQ_CFG_COUNT] = {
+        "Tempo tela", "Dormir no cabo", "Brilho", "Volume",
+        "Alto-falante", "Wi-Fi", "Vibracao", "Sons fidgets",
+        "Bluetooth", "Bateria", "Sobre" };
+    static const jq_icon_t IC[JQ_CFG_COUNT] = {
+        JQI_RELOGIO, JQI_LUA, JQI_SOL, JQI_ALTOFALANTE, JQI_ALTOFALANTE,
+        JQI_WIFI, JQI_VIBRACAO, JQI_NOTA, JQI_BLUETOOTH,
+        JQI_BATERIA, JQI_INFO };
+    static const uint8_t COR[JQ_CFG_COUNT][3] = {
+        {90,140,220}, {120,110,200}, {240,180,60}, {240,140,80},
+        {220,110,90}, {60,170,220}, {170,110,220}, {240,120,160},
+        {70,130,230}, {90,200,110}, {140,150,170} };
+    float fx = hx * 0.5f, fy = hy * 0.5f;
+    uint16_t px = ui_sky(fx, fy, hx, hy);
+    px = ui_text(px, "CONFIGS", 116, 22, 4, hx, hy);
+    if (fy >= JQ_CFG_LIST_Y0 - 2 && fy <= JQ_CFG_LIST_Y1 + 2) {
+        for (int i = 0; i < JQ_CFG_COUNT; i++) {
+            int y0 = jq_cfg_row_y(i, s_cfg_scroll);
+            int y1 = y0 + JQ_CFG_ROW_H;
+            if (y1 < JQ_CFG_LIST_Y0 || y0 > JQ_CFG_LIST_Y1) continue;
+            if (fy < y0 - 2 || fy > y1 + 2) continue;
+            int cy = y0 + JQ_CFG_ROW_H / 2;
+            px = ui_rrect(px, fx, fy, JQ_CFG_LIST_X0, y0,
+                          JQ_CFG_LIST_X1, y1, 10, rgb565(24, 30, 48));
+            /* icone em disquinho colorido, como nos menus suaves */
+            static const uint8_t BRANCO[3] = { 255, 255, 255 };
+            (void)BRANCO;
+            float di = ui_circle(fx - JQ_CFG_ICON_CX, fy - cy, 12.5f);
+            px = ui_mix(px, rgb565(COR[i][0], COR[i][1], COR[i][2]),
+                        ui_cov(di));
+            float dicon = ui_icon(IC[i], (fx - JQ_CFG_ICON_CX) / 1.15f,
+                                      (fy - cy) / 1.15f);
+            px = ui_mix(px, 0xFFFF, ui_cov(dicon * 1.15f));
+            int label_y = jq_cfg_is_toggle((jq_cfg_item_t)i)
+                          && i != JQ_CFG_WIFI && i != JQ_CFG_BLUETOOTH
+                        ? cy : cy - 6;
+            px = ui_text_left(px, LB[i], JQ_CFG_LABEL_X, label_y, 3, hx, hy);
+            if (jq_cfg_is_slider((jq_cfg_item_t)i)) {
+                int v = i == JQ_CFG_BRILHO ? s_cfg_brightness : s_cfg_volume;
+                int kx = jq_cfg_slider_x((jq_cfg_item_t)i, v);
+                px = ui_rrect(px, fx, fy, JQ_CFG_SLIDER_X0, cy + 7,
+                              JQ_CFG_SLIDER_X1, cy + 11, 2,
+                              rgb565(70, 80, 105));
+                px = ui_rrect(px, fx, fy, JQ_CFG_SLIDER_X0, cy + 7,
+                              kx, cy + 11, 2, rgb565(90, 200, 120));
+                float dk = ui_circle(fx - kx, fy - (cy + 9), 6.0f);
+                px = ui_mix(px, 0xFFFF, ui_cov(dk));
+                px = ui_text_left(px, s_cfg_val[i], 182, cy - 6, 3, hx, hy);
+            } else if (jq_cfg_is_stepper((jq_cfg_item_t)i)) {
+                px = ui_text(px, "<", JQ_CFG_STEPPER_MINUS_CX, cy, 3, hx, hy);
+                px = ui_text(px, s_cfg_val[i], 161, cy, 3, hx, hy);
+                px = ui_text(px, ">", JQ_CFG_STEPPER_PLUS_CX, cy, 3, hx, hy);
+            } else if (jq_cfg_is_toggle((jq_cfg_item_t)i)) {
+                int on = i == JQ_CFG_DORMIR_CARREGADO ? s_cfg_sleep_charged
+                       : i == JQ_CFG_ALTOFALANTE ? s_cfg_speaker
+                       : i == JQ_CFG_WIFI ? s_cfg_wifi_on
+                       : i == JQ_CFG_VIBRACAO ? s_cfg_haptics
+                       : i == JQ_CFG_SONS ? s_cfg_sons : s_cfg_ble_on;
+                if (i == JQ_CFG_WIFI || i == JQ_CFG_BLUETOOTH)
+                    px = ui_text_left(px, s_cfg_val[i], JQ_CFG_LABEL_X,
+                                      cy + 8, 2, hx, hy);
+                px = ui_rrect(px, fx, fy, JQ_CFG_TOGGLE_X0, cy - 8,
+                              JQ_CFG_TOGGLE_X1, cy + 8, 8,
+                              on ? rgb565(70, 200, 110)
+                                 : rgb565(80, 88, 110));
+                float dk = ui_circle(fx - (on ? JQ_CFG_TOGGLE_X1 - 9
+                                              : JQ_CFG_TOGGLE_X0 + 9),
+                                     fy - cy, 6.5f);
+                px = ui_mix(px, 0xFFFF, ui_cov(dk));
+            } else { /* Bateria/Sobre: so status, a direita */
+                px = ui_text_left(px, s_cfg_val[i], 150, cy, 3, hx, hy);
+            }
+        }
+        /* barrinha de rolagem discreta na borda direita */
+        if (jq_cfg_scroll_max() > 0) {
+            float frac = (float)s_cfg_scroll / jq_cfg_scroll_max();
+            int ty = JQ_CFG_LIST_Y0 + 6
+                   + (int)(frac * (JQ_CFG_LIST_Y1 - JQ_CFG_LIST_Y0 - 42));
+            px = ui_rrect(px, fx, fy, 211, ty, 214, ty + 30, 1.5f,
+                          rgb565(200, 210, 230));
+        }
+    }
+    static const uint8_t ROXO[3] = { 112, 98, 140 };
+    return ui_button(px, fx, fy, JQ_NAV_VOLTAR_CX, JQ_NAV_VOLTAR_CY,
+                     JQ_NAV_VOLTAR_R, ROXO, JQI_VOLTAR, 5);
+}
+
+/* Lista de redes Wi-Fi: scan do SDK; rede aberta conecta, rede com
+ * senha avisa pra usar o celular (sem teclado nesta entrega). */
+static uint16_t ui_wifi_pixel(int hx, int hy) {
+    float fx = hx * 0.5f, fy = hy * 0.5f;
+    uint16_t px = ui_sky(fx, fy, hx, hy);
+    px = ui_text(px, "WI-FI", 116, 22, 4, hx, hy);
+    if (!s_cfg_wifi_on) {
+        px = ui_text(px, "Wi-Fi desligado", 116, 100, 3, hx, hy);
+        px = ui_text(px, "liga nas Configs", 116, 118, 3, hx, hy);
+    } else if (s_cfg_ap_count == 0) {
+        px = ui_text(px, muse_wifi_scanning() ? "Procurando redes..."
+                                              : "Nenhuma rede achada",
+                     116, 100, 3, hx, hy);
+        if (s_cfg_wifi.state == MUSE_WIFI_CONNECTED && s_cfg_wifi.ssid[0])
+            px = ui_text(px, s_cfg_wifi.ssid, 116, 118, 3, hx, hy);
+    } else {
+        for (int i = 0; i < s_cfg_ap_count; i++) {
+            int y0 = 52 + i * 36, cy = y0 + 15;
+            if (fy < y0 - 2 || fy > y0 + 32) continue;
+            px = ui_rrect(px, fx, fy, JQ_CFG_LIST_X0, y0,
+                          JQ_CFG_LIST_X1, y0 + 30, 9, rgb565(24, 30, 48));
+            char ssid[20];
+            snprintf(ssid, sizeof ssid, "%.19s", s_cfg_aps[i].ssid);
+            px = ui_text_left(px, ssid, 38, cy, 3, hx, hy);
+            px = ui_text_left(px, s_cfg_aps[i].secure ? "senha" : "aberta",
+                              168, cy, 2, hx, hy);
+        }
+    }
+    if (s_cfg_wifi_msg[0])
+        px = ui_text(px, s_cfg_wifi_msg, 116, 196, 3, hx, hy);
+    static const uint8_t ROXO[3] = { 112, 98, 140 };
+    return ui_button(px, fx, fy, JQ_NAV_VOLTAR_CX, JQ_NAV_VOLTAR_CY,
+                     JQ_NAV_VOLTAR_R, ROXO, JQI_VOLTAR, 5);
+}
+
+/* Menu geral: 5 bolinhas 3+2 + titulo + voltar. */
 static uint16_t ui_nav_pixel(int hx, int hy) {
     float fx = hx * 0.5f, fy = hy * 0.5f;
-    static const uint8_t COR[4][3] = { {236,104,96}, {240,170,44}, {60,150,226}, {150,110,222} };
-    static const jq_icon_t IC[4] = { JQI_AGENDA, JQI_LUZ, JQI_SOL, JQI_BOLHAS };
+    static const uint8_t COR[5][3] = { {236,104,96}, {240,170,44},
+        {60,150,226}, {150,110,222}, {128,138,152} };
+    static const jq_icon_t IC[5] = { JQI_AGENDA, JQI_LUZ, JQI_SOL,
+                                     JQI_BOLHAS, JQI_ENGRENAGEM };
     uint16_t px = ui_sky(fx, fy, hx, hy);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         px = ui_button(px, fx, fy, NAV_ITEMS[i].x, NAV_ITEMS[i].y, JQ_NAV_ITEM_R - 2,
                        COR[i], IC[i], i);
         px = ui_text(px, NAV_ITEMS[i].label, NAV_ITEMS[i].x, NAV_ITEMS[i].y + 31, 3, hx, hy);
@@ -3907,7 +4362,7 @@ static uint16_t ui_nav_pixel(int hx, int hy) {
     /* voltar: bolinha suave igual a do Cuidar, so a setinha (Ti 29/12) */
     static const uint8_t ROXO[3] = { 112, 98, 140 };
     return ui_button(px, fx, fy, JQ_NAV_VOLTAR_CX, JQ_NAV_VOLTAR_CY,
-                     JQ_NAV_VOLTAR_R, ROXO, JQI_VOLTAR, 4);
+                     JQ_NAV_VOLTAR_R, ROXO, JQI_VOLTAR, 5);
 }
 
 /* Menu dos fidgets: mesmo ceu, escurecido, uma cor por brinquedo. */
@@ -4018,6 +4473,8 @@ static uint16_t pixel_at(int lx, int ly, int hx, int hy) {
     if (s_page == PAGE_CARREGANDO) return carregando_pixel(lx, ly);
     { uint16_t po; if (popup_overlay(lx, ly, &po)) return po; }
     if (s_page == PAGE_NAVEGACAO) return ui_nav_pixel(hx, hy);
+    if (s_page == PAGE_CONFIGS) return ui_configs_pixel(hx, hy);
+    if (s_page == PAGE_WIFI) return ui_wifi_pixel(hx, hy);
     if (s_page >= PAGE_BOLHA && s_page <= PAGE_DINO && s_page != PAGE_MENU)
         return fg_styled(lx, ly);
     if (s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR) return game_pixel(lx, ly);
@@ -4121,6 +4578,7 @@ static uint16_t ui_layer(uint16_t px, int hx, int hy) {
     if (s_page == PAGE_CUIDAR)
         return ui_button(ui_care(px, hx, hy), fx, fy, 116, 212, 12, ROXO, JQI_VOLTAR, 6);
     int sem_voltar = s_page == PAGE_NAVEGACAO || s_page == PAGE_MENU || s_page == PAGE_AOD
+        || s_page == PAGE_CONFIGS || s_page == PAGE_WIFI /* voltar proprio embaixo */
         || s_page == PAGE_SONO || s_page == PAGE_CARREGANDO || s_page == PAGE_BRINCAR
         || s_page == PAGE_ESTUDAR || care_scene_is_page(s_page)
         || (s_page >= PAGE_BOLHA && s_page <= PAGE_DINO)

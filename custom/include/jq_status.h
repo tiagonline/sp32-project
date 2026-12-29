@@ -6,6 +6,7 @@
 #pragma once
 #include <string.h>
 #include "jq_caption.h" /* jq_caption_fold */
+#include "jq_configs.h" /* sono reconciliado + Configs */
 
 /* ---------- etiqueta de atividade ---------- */
 typedef enum {
@@ -236,14 +237,15 @@ typedef enum {
 } jq_sleep_action_t;
 
 /* busy = escuta/fala/fidget ativo/jogo/cena: nunca dorme por cima.
- * sleeping = ja esta na tela de sono; o corte de energia so na bateria. */
+ * sleeping = ja esta na tela de sono; o corte de energia so na bateria.
+ * Compatibilidade: o padrao historico (30 s) delega pra regra com o
+ * ajuste do usuario (jq_configs.h), que e quem manda no renderer. */
 static inline jq_sleep_action_t jq_sleep_decide(float idle_s, int busy,
                                                 int sleeping, int on_battery) {
-    if (busy) return JQ_SLEEP_NONE;
-    if (sleeping)
-        return (on_battery && idle_s >= JQ_POWEROFF_AFTER_S)
-             ? JQ_SLEEP_POWEROFF : JQ_SLEEP_NONE;
-    return idle_s >= JQ_SLEEP_AFTER_S ? JQ_SLEEP_ENTER : JQ_SLEEP_NONE;
+    jq_cfg_sleep_action_t a = jq_cfg_sleep_decide(
+        idle_s, busy, sleeping, on_battery, (int)JQ_SLEEP_AFTER_S, 0);
+    return a == JQ_CFG_SLEEP_ENTER ? JQ_SLEEP_ENTER
+         : a == JQ_CFG_SLEEP_POWEROFF ? JQ_SLEEP_POWEROFF : JQ_SLEEP_NONE;
 }
 
 /* ---------- indicador de bateria (parceiro Claude, v11) ---------- */
@@ -328,13 +330,15 @@ static inline jq_charge_action_t jq_charge_decide(int active, int plugged,
 /* ---------- navegacao Home/Menu (28/12/2026, desenho do Ti) ----------
  * Home limpa: duas bolinhas embaixo — coracao 8-bit (Cuidar)
  * e Menu ao lado, mesmo estilo vaga-lume dos icones.
- * Menu: fundo igual ao da Home, mesmos icones vaga-lume maiores
- * em grade 2x2. Coordenadas logicas 233x233; areas tocaveis
+ * Menu: 5 bolinhas do mesmo tamanho alinhadas 3+2 (Agenda, Luzes,
+ * Clima, Fidgets, Configs), icones sem mudar (29/12, desenho do Ti).
+ * Coordenadas logicas 233x233; areas tocaveis
  * generosas (maiores que o desenho). Logica pura: o renderer
  * desenha nas mesmas coordenadas e so traduz o destino. */
 typedef enum {
     JQ_NAV_NONE = 0, JQ_NAV_CUIDAR, JQ_NAV_MENU, JQ_NAV_AGENDA,
-    JQ_NAV_LUZES, JQ_NAV_CLIMA, JQ_NAV_FIDGETS, JQ_NAV_HOME
+    JQ_NAV_LUZES, JQ_NAV_CLIMA, JQ_NAV_FIDGETS, JQ_NAV_CONFIGS,
+    JQ_NAV_HOME
 } jq_nav_t;
 
 /* geometria compartilhada desenho/toque */
@@ -344,11 +348,14 @@ typedef enum {
 #define JQ_NAV_BALL_HIT_R 26
 #define JQ_NAV_MENU_CX 144
 #define JQ_NAV_MENU_CY 192
-#define JQ_NAV_ITEM_R 29
-#define JQ_NAV_ITEM_X0 72
-#define JQ_NAV_ITEM_X1 160
-#define JQ_NAV_ITEM_Y0 84
-#define JQ_NAV_ITEM_Y1 154
+#define JQ_NAV_ITEM_R 27
+#define JQ_NAV_ITEM_X0 52
+#define JQ_NAV_ITEM_X1 116
+#define JQ_NAV_ITEM_X2 180
+#define JQ_NAV_ITEM_X3 72
+#define JQ_NAV_ITEM_X4 160
+#define JQ_NAV_ITEM_Y0 76
+#define JQ_NAV_ITEM_Y1 148
 /* Voltar do Menu: bolinha suave igual a do Cuidar (centro embaixo,
  * so a setinha pra esquerda, sem escrito; pedido do Ti 29/12). */
 #define JQ_NAV_VOLTAR_CX 116
@@ -374,17 +381,20 @@ static inline jq_nav_t jq_nav_home_hit(int x, int y) {
 
 /* Toque no Menu: icone ou rotulo (faixa logo abaixo) abre o item. */
 static inline jq_nav_t jq_nav_menu_hit(int x, int y) {
-    static const jq_nav_t ITEM[4] = {
-        JQ_NAV_AGENDA, JQ_NAV_LUZES, JQ_NAV_CLIMA, JQ_NAV_FIDGETS
+    static const jq_nav_t ITEM[5] = {
+        JQ_NAV_AGENDA, JQ_NAV_LUZES, JQ_NAV_CLIMA, JQ_NAV_FIDGETS,
+        JQ_NAV_CONFIGS
     };
-    static const int CX[4] = { JQ_NAV_ITEM_X0, JQ_NAV_ITEM_X1,
-                               JQ_NAV_ITEM_X0, JQ_NAV_ITEM_X1 };
-    static const int CY[4] = { JQ_NAV_ITEM_Y0, JQ_NAV_ITEM_Y0,
-                               JQ_NAV_ITEM_Y1, JQ_NAV_ITEM_Y1 };
-    for (int i = 0; i < 4; i++) {
+    static const int CX[5] = { JQ_NAV_ITEM_X0, JQ_NAV_ITEM_X1,
+                               JQ_NAV_ITEM_X2, JQ_NAV_ITEM_X3,
+                               JQ_NAV_ITEM_X4 };
+    static const int CY[5] = { JQ_NAV_ITEM_Y0, JQ_NAV_ITEM_Y0,
+                               JQ_NAV_ITEM_Y0, JQ_NAV_ITEM_Y1,
+                               JQ_NAV_ITEM_Y1 };
+    for (int i = 0; i < 5; i++) {
         int dx = x - CX[i], dy = y - CY[i];
-        if (dx * dx + dy * dy <= 34 * 34) return ITEM[i];
-        if (dx >= -36 && dx <= 36 && dy >= 28 && dy <= 46)
+        if (dx * dx + dy * dy <= 31 * 31) return ITEM[i];
+        if (dx >= -31 && dx <= 31 && dy >= 26 && dy <= 42)
             return ITEM[i]; /* rotulo tambem toca */
     }
     if (jq_nav_in_circle(x, y, JQ_NAV_VOLTAR_CX, JQ_NAV_VOLTAR_CY,

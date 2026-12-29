@@ -245,6 +245,34 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     Limites: FPS e resposta ao toque na placa só provam com
     hardware; animação de apertar quase não aparece no fluxo
     normal porque a navegação já acontece no toque pra baixo.
+21. **Menu 5 bolinhas + Configs (29/12/2026, desenho aprovado
+    pelo Ti, sem commit — screenshots pra ele julgar)**: Menu com
+    5 bolinhas do mesmo tamanho alinhadas 3+2 (Agenda, Luzes,
+    Clima, Fidgets, Configs com engrenagem cinza suave), ícones
+    sem mudar e voltar em bolinha separada embaixo. Tela Configs
+    rolável arrastando, cartões escuros sobre o céu dos menus
+    suaves, chamando `muse_settings_*` de verdade: tempo de tela
+    (stepper nunca/10 s/30 s/1/2/5 min), dormir quando carregado,
+    brilho (slider 10–100), volume (slider 0–100), alto-falante,
+    Wi-Fi (status + toggle; tocar a linha abre a lista de redes
+    do scan — rede aberta conecta, rede com senha avisa pra usar
+    o celular, sem teclado nesta entrega), vibração, sons dos
+    fidgets (toggle próprio salvo em NVS/arquivo), Bluetooth
+    (status + toggle), Bateria e
+    Sobre em status. O tempo de tela do usuário manda no sono
+    econômico: nunca = não dorme sozinho; timeout = entra no
+    sono dele; carregado com "dormir quando carregado" desligado
+    segura a tela acesa; corte de energia na bateria continua
+    segurança em max(150 s, timeout + 120 s); fidget segue o
+    mesmo tempo. Lógica pura em `jq_configs.h`, asserts em
+    `test_configs.c` (14 suítes verdes). Screenshots
+    `custom/sim-menu-5-bolinhas-redonda.png`,
+    `custom/sim-configs-{topo,rolada,wifi}-redonda.png`
+    (`JQ_SIM_PAGE=menu|configs|wifi`,
+    `JQ_SIM_CONFIGS_SCROLL=<px lógicos>`). Limites: Wi-Fi real,
+    brilho/volume/vibração na placa e toque contínuo só provam
+    no hardware; no simulador o scan volta vazio e os padrões
+    são os do stub (tempo 2 min, brilho 75, volume 60).
 
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 

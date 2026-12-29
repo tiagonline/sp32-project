@@ -161,7 +161,8 @@ int main(void) {
         assert(jq_face_for_charge(-1).open == 0.0f);
         assert(jq_face_for_charge(140).open == f100.open);
     }
-    /* navegacao Home/Menu: duas bolinhas embaixo, grade 2x2 */
+    /* navegacao Home/Menu: duas bolinhas embaixo; Menu 5 bolinhas
+     * do mesmo tamanho alinhadas 3+2 (desenho do Ti, 29/12) */
     assert(jq_nav_home_hit(88, 192) == JQ_NAV_CUIDAR);  /* coracao */
     assert(jq_nav_home_hit(144, 192) == JQ_NAV_MENU);   /* menu ao lado */
     assert(jq_nav_home_hit(88, 214) == JQ_NAV_CUIDAR);  /* toque generoso */
@@ -170,16 +171,18 @@ int main(void) {
     assert(jq_nav_home_hit(116, 192) == JQ_NAV_NONE);   /* entre as duas */
     assert(jq_nav_home_hit(116, 116) == JQ_NAV_NONE);   /* carinho livre */
     assert(jq_nav_home_hit(116, 170) == JQ_NAV_NONE);
-    assert(jq_nav_menu_hit(72, 84) == JQ_NAV_AGENDA);
-    assert(jq_nav_menu_hit(160, 84) == JQ_NAV_LUZES);
-    assert(jq_nav_menu_hit(72, 154) == JQ_NAV_CLIMA);
-    assert(jq_nav_menu_hit(160, 154) == JQ_NAV_FIDGETS);
-    assert(jq_nav_menu_hit(72, 122) == JQ_NAV_AGENDA);  /* rotulo toca */
-    assert(jq_nav_menu_hit(160, 192) == JQ_NAV_FIDGETS);/* rotulo toca */
+    assert(jq_nav_menu_hit(52, 76) == JQ_NAV_AGENDA);
+    assert(jq_nav_menu_hit(116, 76) == JQ_NAV_LUZES);
+    assert(jq_nav_menu_hit(180, 76) == JQ_NAV_CLIMA);
+    assert(jq_nav_menu_hit(72, 148) == JQ_NAV_FIDGETS);
+    assert(jq_nav_menu_hit(160, 148) == JQ_NAV_CONFIGS);
+    assert(jq_nav_menu_hit(52, 112) == JQ_NAV_AGENDA);  /* rotulo toca */
+    assert(jq_nav_menu_hit(160, 184) == JQ_NAV_CONFIGS);/* rotulo toca */
     assert(jq_nav_menu_hit(116, 212) == JQ_NAV_HOME);   /* bolinha voltar */
     assert(jq_nav_menu_hit(116, 228) == JQ_NAV_HOME);   /* toque generoso */
     assert(jq_nav_menu_hit(84, 212) == JQ_NAV_NONE);    /* sem pilula larga */
-    assert(jq_nav_menu_hit(116, 119) == JQ_NAV_NONE);   /* meio da grade */
+    assert(jq_nav_menu_hit(116, 130) == JQ_NAV_NONE);   /* meio da grade */
+    assert(jq_nav_menu_hit(84, 76) == JQ_NAV_NONE);     /* entre bolinhas */
     assert(jq_nav_back(1) == JQ_NAV_MENU);
     assert(jq_nav_back(0) == JQ_NAV_HOME);
     puts("test_status: OK");
