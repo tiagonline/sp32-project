@@ -138,4 +138,56 @@ void juquinha_hush(void)
 else:
     print("patch hush muse_ui.c ja aplicado")
 PYH
+python3 - "$ROOT" <<'PYB'
+import sys
+ui = f"{sys.argv[1]}/sdk/esp32/components/muse/muse_input.c"
+s = open(ui).read()
+if "JUQUINHA_BOOT_TAP" not in s:
+    a = "        own = update_prompt_press(own, up);   /* a press on the update's prompt confirms the update, only that */\n"
+    assert a in s, "ancora update_prompt_press muse_input.c"
+    s = s.replace(a, a + """        /* JUQUINHA_BOOT_TAP: bordas da tecla fisica de falar (BOOT
+         * na 1.75) pro renderer alternar a tela no toque curto;
+         * segurar continua push-to-talk do SDK. Bench/tela nao. */
+        if (own & (MUSE_BTN_TALK_PRESS | MUSE_BTN_TALK_RELEASE)) {
+            extern void juquinha_boot_edges(int, int, int, int, int64_t)
+                __attribute__((weak));
+            if (juquinha_boot_edges)
+                juquinha_boot_edges(
+                    (own & MUSE_BTN_TALK_PRESS) != 0,
+                    (own & MUSE_BTN_TALK_RELEASE) != 0,
+                    muse_state_asleep(),
+                    muse_link_state() == MUSE_LINK_CONFIRM
+                        || muse_menu_is_open()
+                        || muse_passcode_locked_at_press()
+                        || muse_local_press_prompting()
+                        || muse_app_view_is_open()
+                        || muse_video_is_open(),
+                    esp_timer_get_time());
+        }
+""", 1)
+    open(ui, "w").write(s)
+    print("patch boot tap muse_input.c ok")
+else:
+    print("patch boot tap muse_input.c ja aplicado")
+PYB
+python3 - "$ROOT" <<'PYR'
+import sys
+ui = f"{sys.argv[1]}/sdk/esp32/components/muse/muse_ui.c"
+s = open(ui).read()
+if "JUQUINHA_REDRAW" not in s:
+    a = "    int size = (int)s_muse_src.header.w;\n    bool direct = muse_pixel_cell_rgb565"
+    assert s.count(a) == 1, "ancora invalidate_muse"
+    s = s.replace(a, """    /* JUQUINHA_REDRAW: tela com texto fino repinta inteira. */
+    extern int juquinha_full_redraw(void) __attribute__((weak));
+    if (juquinha_full_redraw && juquinha_full_redraw()) {
+        s_cells_valid = false;
+        lv_obj_invalidate(s_canvas);
+        return;
+    }
+""" + a, 1)
+    open(ui, "w").write(s)
+    print("patch redesenho muse_ui.c ok")
+else:
+    print("patch redesenho muse_ui.c ja aplicado")
+PYR
 echo "v3 instalado"

@@ -144,7 +144,8 @@ static inline jq_cfg_hit_t jq_cfg_hit(int x, int y, int scroll) {
     hit.kind = JQ_CFG_HIT_ROW;
     int cy = jq_cfg_row_y(item, scroll) + JQ_CFG_ROW_H / 2;
     if (jq_cfg_is_slider(hit.item) && x >= JQ_CFG_SLIDER_X0 - 8
-        && x <= JQ_CFG_SLIDER_X1 + 8) {
+        && x <= JQ_CFG_SLIDER_X1 + 8
+        && y >= cy - 1) { /* so a metade da barra; o resto rola a lista */
         hit.kind = JQ_CFG_HIT_SLIDER;
         hit.slider_pct = jq_cfg_slider_value(hit.item, x);
     } else if (jq_cfg_is_stepper(hit.item)) {
@@ -160,6 +161,31 @@ static inline jq_cfg_hit_t jq_cfg_hit(int x, int y, int scroll) {
         hit.kind = JQ_CFG_HIT_TOGGLE;
     }
     return hit;
+}
+
+/* ---------- gesto: rolar, deslizar a barra ou ainda nao sei ----------
+ * Nada muda de valor no primeiro toque: so depois de ver pra onde o
+ * dedo foi (ou quando solta parado, que vale como toque). */
+typedef enum { JQ_CFG_G_WAIT = 0, JQ_CFG_G_SCROLL, JQ_CFG_G_SLIDE } jq_cfg_gesture_t;
+static inline jq_cfg_gesture_t jq_cfg_gesture(int dx, int dy, int on_slider) {
+    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    if (on_slider && ax > 6 && ax > ay) return JQ_CFG_G_SLIDE;
+    if (ay > 6 || ax > 10) return JQ_CFG_G_SCROLL;
+    return JQ_CFG_G_WAIT;
+}
+
+/* ---------- toque duplo pra acao que derruba a rede ---------- */
+#define JQ_CFG_CONFIRM_MS 3000u
+typedef struct { int key; unsigned at; } jq_cfg_confirm_t;
+/* 1 = confirmado (segundo toque na mesma coisa dentro do prazo). */
+static inline int jq_cfg_confirm(jq_cfg_confirm_t *c, int key, unsigned now) {
+    if (c->key == key && now - c->at < JQ_CFG_CONFIRM_MS) { c->key = 0; return 1; }
+    c->key = key;
+    c->at = now;
+    return 0;
+}
+static inline int jq_cfg_confirming(const jq_cfg_confirm_t *c, int key, unsigned now) {
+    return c->key == key && now - c->at < JQ_CFG_CONFIRM_MS;
 }
 
 /* ---------- sono reconciliado com o ajuste do usuario ----------

@@ -274,6 +274,41 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     no hardware; no simulador o scan volta vazio e os padrões
     são os do stub (tempo 2 min, brilho 75, volume 60).
 
+22. **Toque leve no BOOT apaga/acorda (29/12/2026, pedido do
+    Ti, sem commit)**: igual celular, sem quebrar o push-to-talk —
+    apertar e soltar o BOOT em menos de 250 ms entra na tela de
+    sono econômico em tela calma (Home/Menu/Configs e subpáginas
+    Agenda/Luzes/Clima/Cuidar/Wi-Fi) e acorda pra Home dormindo
+    (sono/AOD ou painel apagado pelo SDK); segurar ≥250 ms
+    continua fala, soltar envia. Conversa, fidget, jogo, cena de
+    cuidado e tela de carregamento não apagam no toque;
+    pareamento/menu do SDK/senha/app/vídeo tomam o botão. Bordas
+    da tecla física vêm do patch `JUQUINHA_BOOT_TAP` do
+    `install_v3.sh` em `muse_input.c` (bench/toque na tela não
+    passam), lógica pura `jq_boot_decide()` em `jq_status.h`,
+    asserts em `test_status.c` (14 suítes verdes). Sem mudança
+    visual (reaproveita `custom/sim-sono-bateria-redonda.png`).
+    Limite: tecla, painel e tempos reais só provam na placa.
+23. **Ajustes das Configs do Claude (29/12/2026, sem commit —
+    screenshots pro Ti julgar)**: rolar a lista por cima da barra
+    de brilho/volume não muda mais o valor (gesto só vira deslize
+    com movimento horizontal claro na metade da barra; toque
+    parado continua valendo), rótulos em maiúsculas alinhados sem
+    corte (fonte 3×5 só legível em caixa alta; glifo do M
+    corrigido), nomes claros ("Vibração geral", "Parear
+    celular"), Bateria/Sobre com status embaixo do nome, e
+    toque duplo pra ação que derruba a rede (desligar o Wi-Fi e
+    conectar numa rede aberta pedem segundo toque em 3 s, com
+    aviso "toque de novo"). Telas com texto fino (Configs,
+    Wi-Fi, Navegação, Menu, Cuidar, Home) repintam inteiras via
+    patch `JUQUINHA_REDRAW` do `install_v3.sh` em `muse_ui.c`,
+    sem resto do quadro anterior. Lógica pura
+    `jq_cfg_gesture()`/`jq_cfg_confirm()` em `jq_configs.h`,
+    asserts em `test_configs.c` (14 suítes verdes). Screenshots
+    `custom/sim-configs-ajustes-{topo,rolada,wifi}-redonda.png`.
+    Limites: gesto/toque duplo de verdade e custo do redesenho
+    total (FPS/bateria) só provam na placa.
+
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
 - **Jeito fácil (firmware oficial, sem compilar)**: web flasher

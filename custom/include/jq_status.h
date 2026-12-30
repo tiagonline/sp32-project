@@ -248,6 +248,53 @@ static inline jq_sleep_action_t jq_sleep_decide(float idle_s, int busy,
          : a == JQ_CFG_SLEEP_POWEROFF ? JQ_SLEEP_POWEROFF : JQ_SLEEP_NONE;
 }
 
+/* ---------- toque leve no BOOT apaga/acorda (Ti, 29/12/2026) ----------
+ * Igual celular, sem quebrar o push-to-talk: segurar >=250 ms e
+ * fala (limiar HOLD_MS do SDK, que descarta o toque curto como
+ * gravacao); soltar antes disso alterna a tela. So em tela calma
+ * apaga; conversa/fidget/jogo/cena/carregamento nao apagam por
+ * toque acidental. Dormindo (sono/AOD do renderer ou painel
+ * apagado pelo SDK) o toque curto acorda pra Home. Os valores de
+ * pagina espelham o enum PAGE_* do renderer (asserts la). */
+#define JQ_BOOT_TAP_MAX_MS 250
+typedef enum {
+    JQ_PAGE_HOME = 0, JQ_PAGE_ESCUTA, JQ_PAGE_RESPONDENDO,
+    JQ_PAGE_AGENDA, JQ_PAGE_LUZES, JQ_PAGE_CLIMA, JQ_PAGE_BOLHA,
+    JQ_PAGE_APERTAR, JQ_PAGE_SPINNER, JQ_PAGE_VIOLAO,
+    JQ_PAGE_CATRACA, JQ_PAGE_BOLINHA, JQ_PAGE_LABIRINTO,
+    JQ_PAGE_ZIPER, JQ_PAGE_MENU, JQ_PAGE_NEWTON, JQ_PAGE_BOLHAS,
+    JQ_PAGE_DINO, JQ_PAGE_CUIDAR, JQ_PAGE_BRINCAR, JQ_PAGE_ESTUDAR,
+    JQ_PAGE_COMER, JQ_PAGE_BANHO, JQ_PAGE_SAUDE, JQ_PAGE_DORMIR,
+    JQ_PAGE_SONO, JQ_PAGE_AOD, JQ_PAGE_CARREGANDO,
+    JQ_PAGE_NAVEGACAO, JQ_PAGE_CONFIGS, JQ_PAGE_WIFI, JQ_PAGE_COUNT
+} jq_page_t;
+typedef enum {
+    JQ_BOOT_NONE = 0, JQ_BOOT_SLEEP, JQ_BOOT_WAKE
+} jq_boot_action_t;
+
+static inline int jq_boot_page_sleeping(int page) {
+    return page == JQ_PAGE_SONO || page == JQ_PAGE_AOD;
+}
+static inline int jq_boot_page_calm(int page) {
+    return page == JQ_PAGE_HOME || page == JQ_PAGE_AGENDA
+        || page == JQ_PAGE_LUZES || page == JQ_PAGE_CLIMA
+        || page == JQ_PAGE_MENU || page == JQ_PAGE_CUIDAR
+        || page == JQ_PAGE_NAVEGACAO || page == JQ_PAGE_CONFIGS
+        || page == JQ_PAGE_WIFI;
+}
+/* duration_ms: tempo apertado. sdk_asleep: painel apagado pelo SDK
+ * no aperto. blocked: pareamento/menu/senha/app/video tomam o
+ * botao. conversa: ouvindo/pensando/falando no aperto. */
+static inline jq_boot_action_t jq_boot_decide(int duration_ms, int page,
+                                              int sdk_asleep, int blocked,
+                                              int conversa) {
+    if (duration_ms < 0 || duration_ms >= JQ_BOOT_TAP_MAX_MS
+        || blocked || conversa)
+        return JQ_BOOT_NONE; /* segurar e fala; o resto nao alterna */
+    if (sdk_asleep || jq_boot_page_sleeping(page)) return JQ_BOOT_WAKE;
+    return jq_boot_page_calm(page) ? JQ_BOOT_SLEEP : JQ_BOOT_NONE;
+}
+
 /* ---------- indicador de bateria (parceiro Claude, v11) ---------- */
 typedef enum {
     JQ_BATT_NONE = 0,   /* sem leitura: nao desenha, nao inventa */

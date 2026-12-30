@@ -185,6 +185,45 @@ int main(void) {
     assert(jq_nav_menu_hit(84, 76) == JQ_NAV_NONE);     /* entre bolinhas */
     assert(jq_nav_back(1) == JQ_NAV_MENU);
     assert(jq_nav_back(0) == JQ_NAV_HOME);
+    /* toque leve no BOOT: <250 ms alterna, >=250 ms e fala */
+    assert(jq_boot_decide(0, JQ_PAGE_HOME, 0, 0, 0) == JQ_BOOT_SLEEP);
+    assert(jq_boot_decide(249, JQ_PAGE_HOME, 0, 0, 0) == JQ_BOOT_SLEEP);
+    assert(jq_boot_decide(250, JQ_PAGE_HOME, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(2000, JQ_PAGE_HOME, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(-1, JQ_PAGE_HOME, 0, 0, 0) == JQ_BOOT_NONE);
+    /* telas calmas apagam: Home/Menu/Configs e subpaginas */
+    assert(jq_boot_decide(100, JQ_PAGE_MENU, 0, 0, 0) == JQ_BOOT_SLEEP);
+    assert(jq_boot_decide(100, JQ_PAGE_CONFIGS, 0, 0, 0) == JQ_BOOT_SLEEP);
+    assert(jq_boot_decide(100, JQ_PAGE_WIFI, 0, 0, 0) == JQ_BOOT_SLEEP);
+    assert(jq_boot_decide(100, JQ_PAGE_AGENDA, 0, 0, 0) == JQ_BOOT_SLEEP);
+    assert(jq_boot_decide(100, JQ_PAGE_LUZES, 0, 0, 0) == JQ_BOOT_SLEEP);
+    assert(jq_boot_decide(100, JQ_PAGE_CLIMA, 0, 0, 0) == JQ_BOOT_SLEEP);
+    assert(jq_boot_decide(100, JQ_PAGE_CUIDAR, 0, 0, 0) == JQ_BOOT_SLEEP);
+    assert(jq_boot_decide(100, JQ_PAGE_NAVEGACAO, 0, 0, 0) == JQ_BOOT_SLEEP);
+    /* dormindo acorda: sono/AOD do renderer ou painel do SDK */
+    assert(jq_boot_decide(100, JQ_PAGE_SONO, 0, 0, 0) == JQ_BOOT_WAKE);
+    assert(jq_boot_decide(100, JQ_PAGE_AOD, 0, 0, 0) == JQ_BOOT_WAKE);
+    assert(jq_boot_decide(100, JQ_PAGE_HOME, 1, 0, 0) == JQ_BOOT_WAKE);
+    assert(jq_boot_decide(100, JQ_PAGE_BOLINHA, 1, 0, 0) == JQ_BOOT_WAKE);
+    /* segurar dormindo e fala, nao so acorda */
+    assert(jq_boot_decide(250, JQ_PAGE_SONO, 1, 0, 0) == JQ_BOOT_NONE);
+    /* conversa/fidget/jogo/cena/carregamento nao apagam no toque */
+    assert(jq_boot_decide(100, JQ_PAGE_ESCUTA, 0, 0, 1) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_RESPONDENDO, 0, 0, 1) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_HOME, 0, 0, 1) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_BOLHA, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_APERTAR, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_ZIPER, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_DINO, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_BRINCAR, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_ESTUDAR, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_COMER, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_BANHO, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_DORMIR, 0, 0, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_CARREGANDO, 0, 0, 0) == JQ_BOOT_NONE);
+    /* pareamento/menu/senha/app/video tomam o botao */
+    assert(jq_boot_decide(100, JQ_PAGE_HOME, 0, 1, 0) == JQ_BOOT_NONE);
+    assert(jq_boot_decide(100, JQ_PAGE_SONO, 1, 1, 0) == JQ_BOOT_NONE);
     puts("test_status: OK");
     return 0;
 }

@@ -1031,3 +1031,70 @@ simulador: tempo 2 min, brilho 75, volume 60,
 Wi-Fi desligado). Toque de cenário do simulador não chega ao
 canvas (nem na Agenda, pré-existente): toque contínuo, Wi-Fi
 real, brilho/volume/vibração e scan só provam na placa.
+
+## Toque leve no BOOT apaga/acorda (29/12/2026, pedido do Ti)
+
+Sem commit nesta etapa. Igual celular, sem quebrar o
+push-to-talk: apertar e soltar o BOOT (tecla de falar da 1.75
+Standard) em menos de 250 ms — limiar `HOLD_MS` do SDK, que já
+descarta o toque curto como gravação — entra na tela de sono
+econômico em tela calma (Home/Menu/Configs e subpáginas
+Agenda/Luzes/Clima/Cuidar/Wi-Fi) e acorda pra Home dormindo
+(sono/AOD do renderer ou painel apagado pelo SDK). Segurar
+≥250 ms continua fala; soltar envia. Conversa
+(ouvindo/pensando/falando), fidget, jogo, cena de cuidado e
+tela de carregamento não apagam no toque acidental;
+pareamento, menu do SDK, senha, app e vídeo tomam o botão e
+também não alternam.
+
+Como liga: o modo "ouvindo" do SDK só entra depois dos 250 ms,
+então o renderer sozinho não enxerga o toque curto. O
+`install_v3.sh` aplica o patch `JUQUINHA_BOOT_TAP` em
+`muse_input.c`, chamando `juquinha_boot_edges()` só nas bordas
+da tecla física (`own`, depois do prompt de update; bench e
+toque na tela não passam), com painel apagado e bloqueio
+(pareamento/menu/senha/app/vídeo) do instante do aperto. O
+renderer guarda snapshot de página/modo no aperto e aplica a
+ação pendente no frame seguinte, com trava se a página mudou.
+Lógica pura `jq_boot_decide()`/`jq_boot_page_calm()` em
+`include/jq_status.h` (páginas espelhadas com asserts de
+compilação no renderer), asserts em `tests/test_status.c`.
+14 suítes verdes (`gcc -std=c11 -Wall -Wextra -Werror`),
+`install_v3.sh` idempotente, build do simulador OK sem warning
+novo. Sem mudança visual: reaproveita
+`sim-sono-bateria-redonda.png`. Limite honesto: tecla física,
+painel apagado/acordado e tempos reais só provam na placa
+pareada; no simulador vale a lógica pura + build.
+
+## Ajustes das Configs do Claude (29/12/2026, sem commit)
+
+Update do parceiro integrado sobre o estado local (incluindo o
+toque leve no BOOT, também sem commit; o bloco novo do
+`install_v3.sh` entrou depois do `JUQUINHA_BOOT_TAP`):
+
+- **Rolar não muda a barra**: nada muda de valor no primeiro
+  toque. O gesto (`jq_cfg_gesture()` em `jq_configs.h`) só vira
+  deslize com movimento horizontal claro começando na metade da
+  barra; vertical rola a lista; toque parado solto vale como
+  toque, inclusive na barra.
+- **Texto legível**: rótulos das Configs em maiúsculas (a fonte
+  3×5 só é legível em caixa alta), alinhados sem corte, glifo do
+  M corrigido; Bateria/Sobre com status embaixo do nome.
+- **Nomes claros**: "Vibração geral" e "Parear celular" no lugar
+  de "Vibração" e "Bluetooth".
+- **Toque duplo pra derrubar a rede**: desligar o Wi-Fi e
+  conectar numa rede aberta pedem segundo toque em 3 s
+  (`jq_cfg_confirm()`), com aviso "toque de novo"; ligar o Wi-Fi
+  continua um toque só. Rede com senha segue "Senha pelo
+  celular".
+- **Redesenho total nas telas de texto fino**: Configs, Wi-Fi,
+  Navegação, Menu, Cuidar e Home repintam inteiras
+  (`juquinha_full_redraw()` + patch `JUQUINHA_REDRAW` do
+  `install_v3.sh` em `muse_ui.c`), sem resto do quadro anterior
+  da amostragem por célula do SDK.
+
+Asserts novos em `tests/test_configs.c` (gesto + confirmação);
+14 suítes verdes, `install_v3.sh` idempotente. Screenshots
+`sim-configs-ajustes-{topo,rolada,wifi}-redonda.png`. Limites:
+gesto e toque duplo com dedo de verdade, e o custo do redesenho
+total em FPS/bateria, só provam na placa pareada.

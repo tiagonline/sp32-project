@@ -83,6 +83,15 @@ int main(void) {
     assert(jq_cfg_hold_on(1, 1, 1, 100) == 0);
     assert(jq_cfg_hold_on(0, 0, 1, 100) == 0);
 
+    /* rolar em cima da barra nao muda valor */
+    assert(jq_cfg_gesture(0, 0, 1) == JQ_CFG_G_WAIT);
+    assert(jq_cfg_gesture(2, 12, 1) == JQ_CFG_G_SCROLL);
+    assert(jq_cfg_gesture(12, 2, 1) == JQ_CFG_G_SLIDE);
+    assert(jq_cfg_gesture(12, 2, 0) == JQ_CFG_G_SCROLL);
+    jq_cfg_confirm_t c = { 0, 0 };
+    assert(!jq_cfg_confirm(&c, 1, 100) && jq_cfg_confirm(&c, 1, 900));
+    assert(!jq_cfg_confirm(&c, 1, 1000) && !jq_cfg_confirm(&c, 1, 9000));
+
     printf("test_configs: OK\n");
     return 0;
 }
