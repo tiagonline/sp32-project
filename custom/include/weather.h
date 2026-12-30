@@ -79,16 +79,21 @@ const char *jq_weather_text_pt_accent(int code, int is_day); /* UTF-8 */
 int jq_weather_is_raining(int code, float precip_mm);
 
 /* Cache com TTL + fallback offline. Quem busca (curl no desktop,
- * esp_http_client na placa) chama jq_weather_cache_store em sucesso e
- * jq_weather_cache_get pra ler; se a busca falhar, o get devolve o
- * ultimo dado bom enquanto estiver dentro de STALE_MAX. */
+ * esp_http_client na placa) chama jq_weather_cache_store em sucesso,
+ * jq_weather_cache_fail em falha e jq_weather_cache_get pra ler; se
+ * a busca falhar, o get devolve o ultimo dado bom enquanto estiver
+ * dentro de STALE_MAX, e o due respeita o backoff (60 s dobrando
+ * ate o TTL) em vez de tentar a cada frame (auditoria 30/12/2026). */
 typedef struct {
     jq_weather_t last;
     int has;
+    int fails;              /* falhas seguidas (backoff) */
+    uint32_t retry_after_s; /* nao buscar antes disto */
 } jq_weather_cache_t;
 
 void jq_weather_cache_init(jq_weather_cache_t *c);
 void jq_weather_cache_store(jq_weather_cache_t *c, const jq_weather_t *w);
+void jq_weather_cache_fail(jq_weather_cache_t *c, uint32_t now_s);
 /* 1 = tem dado (fresco ou stale utilizavel); *stale=1 se passou do TTL. */
 int jq_weather_cache_get(const jq_weather_cache_t *c, uint32_t now_s,
                          jq_weather_t *out, int *stale);

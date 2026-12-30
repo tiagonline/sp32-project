@@ -63,7 +63,12 @@ int main(void) {
     assert(jq_cfg_sleep_decide(29, 0, 0, 1, 30, 0) == JQ_CFG_SLEEP_NONE);
     assert(jq_cfg_sleep_decide(30, 0, 0, 1, 30, 0) == JQ_CFG_SLEEP_ENTER);
     assert(jq_cfg_sleep_decide(600, 0, 0, 1, 0, 0) == JQ_CFG_SLEEP_NONE);
-    assert(jq_cfg_sleep_decide(600, 0, 1, 1, 0, 0) == JQ_CFG_SLEEP_NONE);
+    /* "nunca" veta o automatico, nao o corte ja dormindo (30/12/2026) */
+    assert(jq_cfg_sleep_decide(149, 0, 1, 1, 0, 0) == JQ_CFG_SLEEP_NONE);
+    assert(jq_cfg_sleep_decide(150, 0, 1, 1, 0, 0)
+           == JQ_CFG_SLEEP_POWEROFF);
+    assert(jq_cfg_sleep_decide(600, 0, 1, 0, 0, 0) == JQ_CFG_SLEEP_NONE);
+    assert(jq_cfg_sleep_decide(600, 1, 1, 1, 0, 0) == JQ_CFG_SLEEP_NONE);
     assert(jq_cfg_sleep_decide(9, 0, 0, 1, 10, 0) == JQ_CFG_SLEEP_NONE);
     assert(jq_cfg_sleep_decide(10, 0, 0, 1, 10, 0) == JQ_CFG_SLEEP_ENTER);
     assert(jq_cfg_sleep_decide(300, 1, 0, 1, 30, 0) == JQ_CFG_SLEEP_NONE);

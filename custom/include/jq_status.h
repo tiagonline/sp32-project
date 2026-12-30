@@ -294,6 +294,14 @@ static inline jq_boot_action_t jq_boot_decide(int duration_ms, int page,
     if (sdk_asleep || jq_boot_page_sleeping(page)) return JQ_BOOT_WAKE;
     return jq_boot_page_calm(page) ? JQ_BOOT_SLEEP : JQ_BOOT_NONE;
 }
+/* SONO/AOD nossos pedem o sono de verdade ao SDK (auditoria
+ * 30/12/2026): desenho preto com painel alimentado nao e dormir.
+ * Vale pro gesto explicito (toque leve BOOT, luinha) e pro timeout,
+ * independente do tempo de tela "nunca" -- "nunca" so veta o
+ * automatico. Conversa nao apaga; ja dormindo nao pede de novo. */
+static inline int jq_sleep_request(int page, int conversa, int sdk_asleep) {
+    return jq_boot_page_sleeping(page) && !conversa && !sdk_asleep;
+}
 
 /* ---------- indicador de bateria (parceiro Claude, v11) ---------- */
 typedef enum {

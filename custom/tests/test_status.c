@@ -224,6 +224,14 @@ int main(void) {
     /* pareamento/menu/senha/app/video tomam o botao */
     assert(jq_boot_decide(100, JQ_PAGE_HOME, 0, 1, 0) == JQ_BOOT_NONE);
     assert(jq_boot_decide(100, JQ_PAGE_SONO, 1, 1, 0) == JQ_BOOT_NONE);
+    /* SONO/AOD pedem sono de verdade ao SDK (auditoria 30/12/2026):
+     * so nessas telas, fora de conversa, e sem repetir ja dormindo */
+    assert(jq_sleep_request(JQ_PAGE_SONO, 0, 0) == 1);
+    assert(jq_sleep_request(JQ_PAGE_AOD, 0, 0) == 1);
+    assert(jq_sleep_request(JQ_PAGE_HOME, 0, 0) == 0);
+    assert(jq_sleep_request(JQ_PAGE_BOLINHA, 0, 0) == 0);
+    assert(jq_sleep_request(JQ_PAGE_SONO, 1, 0) == 0);
+    assert(jq_sleep_request(JQ_PAGE_SONO, 0, 1) == 0);
     /* redesenho sob demanda: estatica por assinatura, animada por
      * balde de 80 ms (12,5 fps), resto parcial do SDK */
     assert(jq_redraw_decide(JQ_REDRAW_KIND_STATIC, 7, 7, 0, 0, 0)

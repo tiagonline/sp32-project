@@ -580,6 +580,8 @@ static void weather_refresh(void) {
     jq_weather_t w;
     if (n && jq_weather_parse(buf, n, now, &w))
         jq_weather_cache_store(&s_wx_cache, &w);
+    else
+        jq_weather_cache_fail(&s_wx_cache, now); /* backoff, nao por frame */
 #endif
     s_wx_ok = jq_weather_cache_get(&s_wx_cache, now, &s_wx, &s_wx_stale);
 }
@@ -1299,9 +1301,16 @@ __attribute__((weak)) void juquinha_vibrate(int ms) {
         gpio_reset_pin(JQ_MOTOR_GPIO);
         gpio_set_direction(JQ_MOTOR_GPIO, GPIO_MODE_OUTPUT);
     }
+    /* Timer armado ANTES de ligar (auditoria 30/12/2026): se armar
+     * falhar, o motor nem liga; se o callback ja tiver rodado quando
+     * ligar, o is_active abaixo desliga. Motor preso ligado, nao. */
     esp_timer_stop(timer);
+    gpio_set_level(JQ_MOTOR_GPIO, 0);
+    if (ms <= 0
+        || esp_timer_start_once(timer, (uint64_t)ms * 1000) != ESP_OK)
+        return;
     gpio_set_level(JQ_MOTOR_GPIO, 1);
-    esp_timer_start_once(timer, (uint64_t)ms * 1000);
+    if (!esp_timer_is_active(timer)) gpio_set_level(JQ_MOTOR_GPIO, 0);
 #else
     if (getenv("JQ_SIM_HAPTIC")) fprintf(stderr, "vibra %d ms\n", ms);
 #endif
@@ -1820,12 +1829,18 @@ static int fg_page_index(void) {
 /* ---------- acelerometro (QMI8658, 0x6B, no I2C da placa) ----------
  * O SDK so o liga na 1.75C; aqui lemos direto, e so nas telas que usam.
  * Init igual ao driver provado do SDK (qmi8658_motion.c): WHO_AM_I=5,
- * +/-2 g, low-power 21 Hz. Ao sair das telas o sensor desliga. */
+ * +/-2 g, low-power 21 Hz. Ao sair das telas o sensor desliga, e
+ * tambem quando o SDK dorme com Bolinha/Labirinto abertos: o render
+ * para no escuro, entao o desligamento vem do hook
+ * juquinha_on_sdk_sleep (patch JUQUINHA_SLEEP_HOOK no muse_state.c,
+ * auditoria 30/12/2026). Leitura no ritmo do sensor (21 Hz). */
 static jq_imu_t s_imu;
+static uint32_t s_imu_last_ms;
 #ifdef ESP_PLATFORM
 extern i2c_master_bus_handle_t bsp_i2c_get_handle(void);
 static i2c_master_dev_handle_t s_imu_dev;
-static int s_imu_falhas, s_imu_ligado;
+static int s_imu_falhas;
+static volatile int s_imu_ligado; /* hook de sono roda noutra task */
 static int imu_read(int *x, int *y, int *z) {
     if (s_imu_falhas > 20) return 0; /* sem sensor: desiste, o dedo vale */
     if (!s_imu_dev) {
@@ -1857,8 +1872,11 @@ static int imu_read(int *x, int *y, int *z) {
 static void imu_off(void) {
     if (s_imu_dev && s_imu_ligado) {
         static const uint8_t OFF[2] = {0x08, 0x00};
-        i2c_master_transmit(s_imu_dev, OFF, 2, 20);
-        s_imu_ligado = 0;
+        /* So marca desligado se o I2C confirmar: falhou, o proximo
+         * imu_tick fora das telas (ou o proximo sono) tenta de novo,
+         * em vez de achar que desligou pra sempre. */
+        if (i2c_master_transmit(s_imu_dev, OFF, 2, 20) == ESP_OK)
+            s_imu_ligado = 0;
     }
 }
 #else
@@ -1869,12 +1887,24 @@ static int imu_read(int *x, int *y, int *z) { /* simulador: JQ_SIM_IMU="x,y,z" e
 static void imu_off(void) {}
 #endif
 
+/* SDK dormiu (auto-sleep, PWR, gesto nosso): desliga o sensor no
+ * escuro, sem esperar o render voltar. Chamado pelo patch
+ * JUQUINHA_SLEEP_HOOK em muse_state_set_asleep(true). */
+void juquinha_on_sdk_sleep(void) {
+    s_imu.pronto = 0;
+    s_imu_last_ms = 0;
+    imu_off();
+}
+
 static void imu_tick(void) {
     if (s_page != PAGE_BOLINHA && s_page != PAGE_LABIRINTO) {
         s_imu.pronto = 0;
+        s_imu_last_ms = 0; /* voltar le na hora */
         imu_off(); /* sensor so gasta nas telas que usam */
         return;
     }
+    if (!jq_imu_due(s_imu_last_ms, fg_now_ms())) return; /* 21 Hz */
+    s_imu_last_ms = fg_now_ms();
     int x, y, z;
     if (!imu_read(&x, &y, &z)) return;
     jq_imu_feed(&s_imu, x, y, z);
@@ -1885,7 +1915,65 @@ static void imu_tick(void) {
     } else if (s_page == PAGE_LABIRINTO && !s_fg.maze.dragging) {
         jq_maze_set_tilt(&s_fg, s_imu.gx * 460.0f, s_imu.gy * 460.0f);
     }
-    if (s_imu.moveu) s_fg.last_touch_ms = fg_now_ms(); /* inclinar tambem e usar */
+    if (s_imu.moveu) { /* inclinar tambem e usar: segura nosso sono
+                        * economico, o timeout do fidget e o idle do
+                        * SDK (keep_lit nunca acorda tela apagada) */
+        s_fg.last_touch_ms = fg_now_ms();
+        s_last_interact = s_t;
+#ifdef ESP_PLATFORM
+        muse_input_keep_lit("imu");
+#endif
+    }
+}
+
+/* ---------- sono de verdade (auditoria 30/12/2026) ----------
+ * SONO/AOD nossos pedem muse_state_set_asleep(true): painel apaga,
+ * render pausa, CPU pode light-sleep. Sem isso, com tempo de tela
+ * "nunca", o desenho preto ficava com painel alimentado pra sempre.
+ * O corte de energia em SONO na bateria ganha timer proprio, porque
+ * no escuro o render (e o jq_cfg_sleep_decide) nao roda. No
+ * simulador nao pede: o desenho do SONO/AOD continua pra screenshot. */
+#ifdef ESP_PLATFORM
+static esp_timer_handle_t s_poweroff_timer;
+static void poweroff_cb(void *arg) {
+    (void)arg;
+    if (s_page != PAGE_SONO || !muse_state_asleep() || s_poweroff_sent)
+        return;
+    if (muse_state_on_battery_real()) {
+        s_poweroff_sent = 1;
+        muse_input_request_power_off();
+    } else if (s_poweroff_timer) {
+        /* plugou no meio: confere de novo em 60 s (desplugar volta) */
+        esp_timer_start_once(s_poweroff_timer, 60u * 1000000u);
+    }
+}
+#endif
+static void sleep_request_tick(int conversa) {
+#ifdef ESP_PLATFORM
+    if (s_page != PAGE_SONO && s_poweroff_timer)
+        esp_timer_stop(s_poweroff_timer);
+    if (!jq_sleep_request(s_page, conversa, muse_state_asleep()))
+        return;
+    muse_state_set_asleep(true); /* veto do SDK (mic vivo) pode recusar;
+                                  * o proximo frame pede de novo */
+    if (s_page == PAGE_SONO && s_on_battery && !s_poweroff_sent) {
+        if (!s_poweroff_timer) {
+            const esp_timer_create_args_t args = {
+                .callback = poweroff_cb, .name = "jq_poweroff" };
+            if (esp_timer_create(&args, &s_poweroff_timer) != ESP_OK)
+                s_poweroff_timer = NULL;
+        }
+        if (s_poweroff_timer && !esp_timer_is_active(s_poweroff_timer)) {
+            float falta = jq_cfg_poweroff_after_s(s_cfg_sleep_s)
+                        - (s_t - s_last_interact);
+            if (falta < 1.0f) falta = 1.0f;
+            esp_timer_start_once(s_poweroff_timer,
+                                 (uint64_t)(falta * 1000000.0f));
+        }
+    }
+#else
+    (void)conversa;
+#endif
 }
 
 void muse_pixel_render(const muse_pose_t *p) {
@@ -2041,11 +2129,12 @@ void muse_pixel_render(const muse_pose_t *p) {
         else if (ca == JQ_CHARGE_EXIT) goto_page(PAGE_HOME);
     }
     /* sono economico reconciliado com as Configs: o tempo de tela do
-     * usuario manda (padrao 30 s; nunca = nao dorme sozinho), fora de
-     * conversa/fidget/jogo/cena; carregado com "dormir quando
-     * carregado" desligado segura a tela; na bateria, corte de
-     * energia em max(150 s, timeout + 120 s) (placa). AOD manual
-     * pela luinha continua sendo outra tela. */
+     * usuario manda no automatico (padrao 30 s; nunca = nao dorme
+     * sozinho), fora de conversa/fidget/jogo/cena; carregado com
+     * "dormir quando carregado" desligado segura a tela; ja em SONO
+     * na bateria, corte de energia em max(150 s, timeout + 120 s)
+     * mesmo com "nunca" (gesto explicito). SONO/AOD pedem o sono de
+     * verdade ao SDK logo abaixo (sleep_request_tick). */
     {
         int conversa = p->mode == MUSE_MODE_LISTENING
                     || p->mode == MUSE_MODE_THINKING
@@ -2071,6 +2160,7 @@ void muse_pixel_render(const muse_pose_t *p) {
 #endif
         }
         if (s_page != PAGE_SONO) s_poweroff_sent = 0;
+        sleep_request_tick(conversa);
     }
     s_bob = ((int)(p->t / 0.9f) % 2) ? 1 : 0;
     if (s_page == PAGE_CARREGANDO) {

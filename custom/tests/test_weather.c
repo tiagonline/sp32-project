@@ -68,6 +68,21 @@ int main(int argc, char **argv) {
     CHECK(jq_weather_cache_due(&c, 1000 + JQ_WEATHER_TTL_S + 1), "stale due");
     CHECK(!jq_weather_cache_get(&c, 1000 + JQ_WEATHER_STALE_MAX_S + 1, &w, NULL),
           "velho demais invalida");
+    /* backoff: falha nao tenta a cada frame (auditoria 30/12/2026) */
+    jq_weather_cache_t c2; jq_weather_cache_init(&c2);
+    jq_weather_cache_fail(&c2, 5000);
+    CHECK(!jq_weather_cache_due(&c2, 5000), "falha: backoff segura");
+    CHECK(!jq_weather_cache_due(&c2, 5059), "falha: 60 s nao venceu");
+    CHECK(jq_weather_cache_due(&c2, 5060), "falha: 60 s venceu");
+    jq_weather_cache_fail(&c2, 5060);
+    CHECK(!jq_weather_cache_due(&c2, 5060 + 119), "2a falha: 120 s");
+    CHECK(jq_weather_cache_due(&c2, 5060 + 120), "2a falha venceu");
+    jq_weather_parse(JSON_REAL, 0, 6000, &w);
+    jq_weather_cache_store(&c2, &w);         /* sucesso zera o backoff */
+    CHECK(!jq_weather_cache_due(&c2, 6000 + 60), "sucesso zera backoff");
+    jq_weather_cache_fail(&c2, 6000 + JQ_WEATHER_TTL_S + 1);
+    CHECK(!jq_weather_cache_due(&c2, 6000 + JQ_WEATHER_TTL_S + 30),
+          "stale com backoff nao busca");
 
     if (argc > 1 && !strcmp(argv[1], "--live")) {
         char cmd[512], buf[4096];

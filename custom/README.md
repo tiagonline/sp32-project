@@ -1199,3 +1199,42 @@ idempotente, build do simulador OK. Screenshots
 Limites: orientação real dos eixos, calibragem, consumo do
 sensor e sensação da chacoalhada só na placa pareada;
 roteiro de conferência em `../docs/roteiro-de-teste.md`.
+
+## Vazamentos de energia (30/12/2026, auditoria pedida pelo Ti)
+
+Correções dos achados 1, 2 e menores, sem commit. (1) IMU no
+escuro: patch novo `JUQUINHA_SLEEP_HOOK` no `install_v3.sh`
+injeta chamada fraca `juquinha_on_sdk_sleep()` no fim de
+`muse_state_set_asleep(true)` (`muse_state.c`); o renderer
+desliga o QMI8658 ali, porque com o SDK dormindo o render
+para e o `imu_tick()` nunca desligaria com Bolinha/Labirinto
+abertos. Inclinar (`moveu`) agora renova também
+`s_last_interact` e chama `muse_input_keep_lit("imu")` —
+conta pro idle do SDK sem acordar tela apagada.
+(2) SONO/AOD de verdade: `sleep_request_tick()` no render
+pede `muse_state_set_asleep(true)` quando
+`jq_sleep_request()` (pura, `jq_status.h`) diz sim — tela
+SONO/AOD, fora de conversa, ainda acordado — independente
+do tempo de tela "nunca" (que só veta o automático em
+`jq_cfg_sleep_decide`, `jq_configs.h`). Veto do SDK (mic
+vivo) pode recusar; o próximo frame pede de novo. Corte de
+energia em SONO na bateria: `jq_cfg_sleep_decide` não veta
+mais pelo "nunca" e um `esp_timer` (`jq_poweroff`) armado
+ao entrar em SONO dispara `muse_input_request_power_off()`
+no escuro, conferindo página/sono/bateria ao acordar do
+timer (plugou no meio: rearma 60 s). Só na placa; no
+simulador o desenho do SONO/AOD continua pra screenshot.
+Menores: `imu_off()` só zera `s_imu_ligado` (agora
+`volatile`, hook roda noutra task) se o I2C confirmar;
+leitura do IMU throttled por `jq_imu_due()` (48 ms ≈
+21 Hz); `juquinha_vibrate` arma o timer antes do GPIO e
+não liga se armar falhar (+ `esp_timer_is_active` fecha a
+corrida); clima com backoff no cache
+(`jq_weather_cache_fail`: 60 s dobrando até o TTL de
+900 s, sucesso zera; renderer chama em falha do curl —
+fetch na placa segue sem implementar, mas já nasce com
+backoff). Asserts novos em `test_configs`, `test_status`,
+`test_imu` e `test_weather`. 16 suítes verdes, install
+idempotente (sleep hook ok → já aplicado). Limites: sono
+real, painel apagado, IMU desligando no escuro, corte por
+timer e consumo só provam na placa pareada.

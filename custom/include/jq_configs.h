@@ -189,12 +189,14 @@ static inline int jq_cfg_confirming(const jq_cfg_confirm_t *c, int key, unsigned
 }
 
 /* ---------- sono reconciliado com o ajuste do usuario ----------
- * O ajuste manda: timeout 0 (nunca) nao dorme sozinho nem desliga;
- * timeout > 0 entra no sono economico dele. O corte de energia na
- * bateria continua sendo seguranca: max(150 s, timeout + 120 s) de
- * inatividade, so na bateria e ja na tela de sono. hold_on = tela
- * segurada acesa por estar carregada com "dormir quando carregado"
- * desligado: nao entra no sono enquanto segurar. */
+ * O ajuste manda no automatico: timeout 0 (nunca) nao dorme sozinho;
+ * timeout > 0 entra no sono economico dele. Ja dormindo (inclusive
+ * pelo gesto explicito com "nunca"), o corte de energia na bateria
+ * continua sendo seguranca e NAO e vetado pelo "nunca":
+ * max(150 s, timeout + 120 s) de inatividade, so na bateria.
+ * hold_on = tela segurada acesa por estar carregada com "dormir
+ * quando carregado" desligado: nao entra no sono enquanto segurar
+ * (mas gesto explicito apaga mesmo assim, no renderer). */
 typedef enum {
     JQ_CFG_SLEEP_NONE = 0, JQ_CFG_SLEEP_ENTER, JQ_CFG_SLEEP_POWEROFF
 } jq_cfg_sleep_action_t;
@@ -206,11 +208,11 @@ static inline float jq_cfg_poweroff_after_s(int timeout_s) {
 static inline jq_cfg_sleep_action_t jq_cfg_sleep_decide(
         float idle_s, int busy, int sleeping, int on_battery,
         int timeout_s, int hold_on) {
-    if (busy || timeout_s <= 0) return JQ_CFG_SLEEP_NONE;
-    if (sleeping)
+    if (busy) return JQ_CFG_SLEEP_NONE;
+    if (sleeping) /* corte nao e vetado pelo "nunca" (auditoria 30/12) */
         return (on_battery && idle_s >= jq_cfg_poweroff_after_s(timeout_s))
              ? JQ_CFG_SLEEP_POWEROFF : JQ_CFG_SLEEP_NONE;
-    if (hold_on) return JQ_CFG_SLEEP_NONE;
+    if (timeout_s <= 0 || hold_on) return JQ_CFG_SLEEP_NONE;
     return idle_s >= (float)timeout_s ? JQ_CFG_SLEEP_ENTER
                                        : JQ_CFG_SLEEP_NONE;
 }

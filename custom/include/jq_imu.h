@@ -15,6 +15,13 @@
 #define JQ_IMU_SIGN_Y (1)
 #endif
 
+/* Sensor configurado a 21 Hz: ler no ritmo dele, nao a cada frame
+ * de 25 fps (auditoria 30/12/2026). last_ms=0 = nunca leu. */
+#define JQ_IMU_PERIOD_MS 48u
+static inline int jq_imu_due(unsigned last_ms, unsigned now_ms) {
+    return !last_ms || now_ms - last_ms >= JQ_IMU_PERIOD_MS;
+}
+
 typedef struct {
     float gx, gy;          /* gravidade na tela em g (x direita, y baixo) */
     float px, py, pz;      /* amostra anterior, pra achar chacoalhada */

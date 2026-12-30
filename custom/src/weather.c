@@ -130,7 +130,16 @@ void jq_weather_cache_init(jq_weather_cache_t *c) {
     if (c) memset(c, 0, sizeof(*c));
 }
 void jq_weather_cache_store(jq_weather_cache_t *c, const jq_weather_t *w) {
-    if (c && w && w->valid) { c->last = *w; c->has = 1; }
+    if (c && w && w->valid) {
+        c->last = *w; c->has = 1; c->fails = 0; c->retry_after_s = 0;
+    }
+}
+void jq_weather_cache_fail(jq_weather_cache_t *c, uint32_t now_s) {
+    if (!c) return;
+    uint32_t wait = 60u << (c->fails < 4 ? c->fails : 4); /* 60..960 */
+    if (wait > JQ_WEATHER_TTL_S) wait = JQ_WEATHER_TTL_S;
+    c->fails++;
+    c->retry_after_s = now_s + wait;
 }
 static uint32_t age_s(const jq_weather_cache_t *c, uint32_t now_s) {
     return now_s >= c->last.fetched_at_s ? now_s - c->last.fetched_at_s : 0;
@@ -146,6 +155,8 @@ int jq_weather_cache_get(const jq_weather_cache_t *c, uint32_t now_s,
     return 1;
 }
 int jq_weather_cache_due(const jq_weather_cache_t *c, uint32_t now_s) {
-    if (!c || !c->has) return 1;
+    if (!c) return 1;
+    if (now_s < c->retry_after_s) return 0; /* backoff da falha */
+    if (!c->has) return 1;
     return age_s(c, now_s) > JQ_WEATHER_TTL_S;
 }

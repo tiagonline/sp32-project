@@ -212,4 +212,33 @@ else:
     open(ui, "w").write(s)
     print("patch redesenho muse_ui.c ok")
 PYR
+python3 - "$ROOT" <<'PYS'
+import sys
+st = f"{sys.argv[1]}/sdk/esp32/components/muse/muse_state.c"
+s = open(st).read()
+if "JUQUINHA_SLEEP_HOOK" not in s:
+    a = """    portENTER_CRITICAL(&s_lock);
+    s_asleep = asleep;
+    s_sleep_changes++;
+    portEXIT_CRITICAL(&s_lock);
+    publish_awake();
+}"""
+    assert s.count(a) == 1, "ancora muse_state_set_asleep"
+    s = s.replace(a, """    portENTER_CRITICAL(&s_lock);
+    s_asleep = asleep;
+    s_sleep_changes++;
+    portEXIT_CRITICAL(&s_lock);
+    publish_awake();
+    /* JUQUINHA_SLEEP_HOOK: dormiu de verdade, o renderer desliga o
+     * IMU no escuro (o render para e nao desligaria sozinho). */
+    if (asleep) {
+        extern void juquinha_on_sdk_sleep(void) __attribute__((weak));
+        if (juquinha_on_sdk_sleep) juquinha_on_sdk_sleep();
+    }
+}""", 1)
+    open(st, "w").write(s)
+    print("patch sleep hook muse_state.c ok")
+else:
+    print("patch sleep hook muse_state.c ja aplicado")
+PYS
 echo "v3 instalado"

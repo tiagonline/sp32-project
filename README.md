@@ -356,6 +356,31 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     calibragem e bateria reais só na placa (roteiro em
     `docs/roteiro-de-teste.md`).
 
+27. **Vazamentos de energia corrigidos (30/12/2026, auditoria
+    pedida pelo Ti, sem commit)**: (1) IMU não fica mais ligado
+    no escuro — hook `JUQUINHA_SLEEP_HOOK` no
+    `muse_state_set_asleep` desliga o QMI8658 quando o SDK
+    dorme com Bolinha/Labirinto abertos (o render para e não
+    desligaria); inclinar agora conta como atividade também
+    pro idle do SDK (`muse_input_keep_lit`, nunca acorda tela
+    apagada). (2) SONO/AOD pedem o sono de verdade ao SDK
+    (`muse_state_set_asleep(true)`), independente do tempo de
+    tela "nunca" — "nunca" só veta o automático; gesto
+    explícito (toque leve BOOT, luinha) apaga o painel de
+    verdade. Corte de energia em SONO na bateria não é mais
+    vetado pelo "nunca" e ganha timer próprio (no escuro o
+    render não roda). Menores: `imu_off` só marca desligado
+    se o I2C confirmar (senão tenta de novo), leitura do IMU
+    no ritmo do sensor (21 Hz, não 25 fps), timer do motor
+    de vibração armado antes de ligar o GPIO (falha = nem
+    liga) e backoff na busca de clima (60 s dobrando até o
+    TTL; fetch na placa continua sem implementar). Lógica
+    pura nova testada: `jq_sleep_request`, `jq_imu_due`,
+    backoff do cache. 16 suítes verdes, install idempotente.
+    Sem mudança visual no simulador; na placa, SONO/AOD viram
+    painel apagado de verdade — sono/painel/IMU reais só
+    provam no hardware.
+
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
 - **Jeito fácil (firmware oficial, sem compilar)**: web flasher

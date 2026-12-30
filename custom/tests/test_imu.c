@@ -18,6 +18,10 @@ int main(void) {
     assert(s.gx == 0 && s.gy == 0);
     jq_imu_feed(&s, 1400, 0, 1000);          /* tranco */
     assert(s.shake_x != 0 && s.moveu);
+    /* leitura no ritmo do sensor (21 Hz), nao a cada frame */
+    assert(jq_imu_due(0, 100000));           /* nunca leu */
+    assert(!jq_imu_due(100000, 100040));     /* frame de 25 fps: pula */
+    assert(jq_imu_due(100000, 100048));      /* 48 ms: le */
     puts("test_imu: OK");
     return 0;
 }
