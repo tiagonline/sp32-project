@@ -454,3 +454,22 @@ static inline jq_nav_t jq_nav_menu_hit(int x, int y) {
 static inline jq_nav_t jq_nav_back(int veio_do_menu) {
     return veio_do_menu ? JQ_NAV_MENU : JQ_NAV_HOME;
 }
+
+/* Redesenho sob demanda (perf 29/12/2026): tela estatica (Configs/
+ * Wi-Fi) so repinta inteira quando a assinatura do conteudo muda;
+ * tela animada com texto fino (Home/Menu/Cuidar) repinta inteira no
+ * teto de 12,5 fps (balde de 80 ms); o resto segue o parcial do SDK.
+ * SKIP = nao invalida nada neste frame. */
+typedef enum { JQ_REDRAW_SKIP = 0, JQ_REDRAW_PARTIAL, JQ_REDRAW_FULL }
+    jq_redraw_t;
+typedef enum { JQ_REDRAW_KIND_PARTIAL = 0, JQ_REDRAW_KIND_ANIMATED,
+               JQ_REDRAW_KIND_STATIC } jq_redraw_kind_t;
+static inline jq_redraw_t jq_redraw_decide(jq_redraw_kind_t kind,
+        unsigned sig, unsigned last_sig, int bucket, int last_bucket,
+        int page_changed) {
+    if (kind == JQ_REDRAW_KIND_PARTIAL) return JQ_REDRAW_PARTIAL;
+    if (page_changed) return JQ_REDRAW_FULL;
+    if (kind == JQ_REDRAW_KIND_STATIC)
+        return sig != last_sig ? JQ_REDRAW_FULL : JQ_REDRAW_SKIP;
+    return bucket != last_bucket ? JQ_REDRAW_FULL : JQ_REDRAW_SKIP;
+}

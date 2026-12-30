@@ -582,6 +582,33 @@ static void weather_refresh(void) {
 static float s_night, s_wet = -1.0f; /* -1: ainda sem estado */
 static float s_temp_cold, s_temp_heat; /* fatores 0..1 (jq_sky.h) */
 static int s_raining;
+
+/* Preparo por frame (perf 29/12/2026): tudo que so depende do tempo/
+ * clima e calculado UMA vez em muse_pixel_render, nao por pixel.
+ * O desenho (pixel_at/ui_sky/ui_button) so le daqui; as faixas do
+ * LVGL leem em paralelo, ninguem escreve durante o desenho. */
+static struct {
+    float nuv, warm, ui_nuv;
+    int nuv_pct, night_pct, cold_pct, heat_pct, warm_chao_pct;
+    int warm_ceu_pct[JQ_ART_W];
+    int ax, ay, lua, luz, cloud_cx[2], raincloud_cx[5], cloud_alpha;
+    uint16_t grad[466][4]; /* ceu dos menus: linha x dither bayer */
+    float grad_key[5];
+    int grad_ok, serra_ok;
+    float serra1[466], serra2[466]; /* por coluna de tela */
+    uint16_t serra1_cor, serra2_cor, nuvem_cor;
+    float nuvem_alpha, ui_cloud_cx[3], twinkle[32], rain_alpha;
+    int clima_cena;
+    int smoke_cx[3], smoke_cy[3], smoke_r[3], smoke_alpha[3];
+    int leaf_x[5], leaf_y[5], leaf_flip[5], bfly_x, bfly_y, bfly_w;
+    int breath_off[3], breath_cy[3], breath_r[3], breath_alpha[3];
+    int sweat_gy[3], tongue_balanco;
+    int dog_dx[PAGE_COUNT], dog_span[PAGE_COUNT];
+    int dog_tall[PAGE_COUNT], dog_top[PAGE_COUNT];
+    int heart_hx[3], heart_hy[3];
+    float pop[16], float_y[16], press_s;
+    int act_dot_r[3];
+} s_fr;
 static void read_clock(void) {
     const char *e = getenv("JQ_SIM_TIME");
     if (e && strlen(e) >= 5) { s_hour = atoi(e); s_min = atoi(e + 3); return; }
@@ -663,6 +690,174 @@ static void pick_env(void) {
     jq_temp_effect(s_wx_ok, s_wx.temp_c, s_night, s_wet,
                    &s_temp_cold, &s_temp_heat);
     s_env = jq_sky_rain(s_wet) > 0.3f ? ENV_CHUVA : s_night > 0.5f ? ENV_NOITE : ENV_DIA;
+}
+
+/* Calcula o preparo do frame (ver s_fr). Chamado no fim do render e
+ * do ensure_init; nunca durante o desenho das faixas. */
+static void frame_prep(void) {
+    float min = (float)(s_hour * 60 + s_min);
+    s_fr.nuv = jq_sky_clouds(s_wet);
+    s_fr.warm = jq_sky_warm(min) * (1.0f - s_fr.nuv);
+    s_fr.nuv_pct = (int)(100 * s_fr.nuv);
+    s_fr.night_pct = (int)(100 * s_night);
+    s_fr.cold_pct = (int)(30 * s_temp_cold);
+    s_fr.heat_pct = (int)(15 * s_temp_heat);
+    s_fr.warm_chao_pct = (int)(s_fr.warm * 12);
+    for (int ly = 0; ly < JQ_ART_W; ly++)
+        s_fr.warm_ceu_pct[ly] = (int)(s_fr.warm * (15 + ly * 45 / 140));
+    s_fr.lua = jq_sky_body(min, &s_fr.ax, &s_fr.ay);
+    s_fr.luz = (int)(100 * (1.0f - s_fr.nuv));
+    for (int i = 0; i < 2; i++)
+        s_fr.cloud_cx[i] = (int)fmodf(s_t * (2.0f + i) + 130 * i + 90, 280.0f) - 24;
+    {
+        static const short N[5] = { 40, 120, 196, 84, 166 };
+        for (int i = 0; i < 5; i++)
+            s_fr.raincloud_cx[i] = N[i]
+                + (int)((i & 1 ? 230.0f : -230.0f) * (1.0f - s_fr.nuv));
+    }
+    s_fr.cloud_alpha = (int)(80 * (1 - s_night * 0.7f));
+    /* ceu dos menus suaves: gradiente por linha (LUT) + serras */
+    s_fr.ui_nuv = s_fr.nuv;
+    if (s_wx_ok && s_wx.cond == JQ_WX_CLOUDY && s_fr.ui_nuv < 0.55f)
+        s_fr.ui_nuv = 0.55f;
+    {
+        float key[5] = { min, s_fr.ui_nuv, s_night, s_temp_cold, s_temp_heat };
+        if (!s_fr.grad_ok || memcmp(key, s_fr.grad_key, sizeof key)) {
+            static const short H[7] = { 0, 320, 370, 480, 960, 1085, 1170 };
+            static const uint8_t TOP[7][3] = { {14,18,52}, {26,28,70}, {92,96,168},
+                {70,150,232}, {66,140,224}, {96,86,160}, {18,22,60} };
+            static const uint8_t BOT[7][3] = { {52,48,100}, {88,70,128}, {255,158,120},
+                {188,226,255}, {200,226,250}, {255,140,92}, {60,50,104} };
+            static const float FRIO[3] = { 82, 122, 178 };
+            static const float QUENTE[3] = { 255, 172, 66 };
+            static const signed char BAYER[4] = { -3, 1, 3, -1 };
+            int i = 6;
+            while (i > 0 && min < H[i]) i--;
+            int j = (i + 1) % 7;
+            float a = H[i], b = j ? H[j] : 1440.0f, k = (min - a) / (b - a);
+            float top[3], bot[3];
+            for (int n = 0; n < 3; n++) {
+                top[n] = TOP[i][n] + (TOP[j][n] - TOP[i][n]) * k;
+                bot[n] = BOT[i][n] + (BOT[j][n] - BOT[i][n]) * k;
+            }
+            for (int hy = 0; hy < 466; hy++) {
+                float fy = hy * 0.5f;
+                float g = ui_max(0, ui_min(1, fy / 190.0f));
+                int rgb[3];
+                for (int n = 0; n < 3; n++) {
+                    float v = top[n] + (bot[n] - top[n]) * g;
+                    v += (120.0f * (1.0f - 0.6f * s_night) - v)
+                       * 0.62f * s_fr.ui_nuv;
+                    v += (FRIO[n] - v) * 0.30f * s_temp_cold;
+                    v += (QUENTE[n] - v) * 0.15f * s_temp_heat;
+                    rgb[n] = (int)v;
+                }
+                for (int by = 0; by < 4; by++) {
+                    int bayer = BAYER[by], c[3];
+                    for (int n = 0; n < 3; n++) {
+                        int w = rgb[n] + (n == 1 ? bayer / 2 : bayer);
+                        c[n] = w < 0 ? 0 : w > 255 ? 255 : w;
+                    }
+                    s_fr.grad[hy][by] = rgb565(c[0], c[1], c[2]);
+                }
+            }
+            memcpy(s_fr.grad_key, key, sizeof key);
+            s_fr.grad_ok = 1;
+        }
+    }
+    if (!s_fr.serra_ok) {
+        for (int lx = 0; lx < 466; lx++) {
+            float fx = lx * 0.5f;
+            s_fr.serra1[lx] = 168 + 10 * sinf(fx * 0.038f + 1.0f)
+                            + 4 * sinf(fx * 0.11f);
+            s_fr.serra2[lx] = 192 + 9 * sinf(fx * 0.027f + 4.0f);
+        }
+        s_fr.serra_ok = 1;
+    }
+    {
+        uint16_t c1 = blend565(rgb565(104, 156, 150), rgb565(26, 44, 74),
+                               (int)(s_night * 100.0f + 0.5f));
+        uint16_t c2 = blend565(rgb565(72, 150, 78), rgb565(16, 44, 46),
+                               (int)(s_night * 100.0f + 0.5f));
+        /* ui_mix arredonda igual a blend565 com pct arredondado */
+        s_fr.serra1_cor = blend565(blend565(c1, rgb565(82, 122, 178),
+            (int)(0.22f * s_temp_cold * 100.0f + 0.5f)),
+            rgb565(255, 172, 66), (int)(0.10f * s_temp_heat * 100.0f + 0.5f));
+        s_fr.serra2_cor = blend565(blend565(c2, rgb565(82, 122, 178),
+            (int)(0.22f * s_temp_cold * 100.0f + 0.5f)),
+            rgb565(255, 172, 66), (int)(0.10f * s_temp_heat * 100.0f + 0.5f));
+        uint16_t nc = blend565(rgb565(255, 250, 244), rgb565(80, 88, 116),
+                               (int)(s_night * 0.8f * 100.0f + 0.5f));
+        s_fr.nuvem_cor = blend565(nc, rgb565(124, 134, 150),
+                                  (int)(s_fr.ui_nuv * 0.8f * 100.0f + 0.5f));
+    }
+    s_fr.nuvem_alpha = 0.45f + 0.45f * s_fr.ui_nuv;
+    {
+        static const float NX[3] = { 10, 120, 200 };
+        for (int n = 0; n < 3; n++)
+            s_fr.ui_cloud_cx[n] = fmodf(NX[n] + s_t * (3.0f + n), 300.0f) - 34;
+    }
+    for (int i = 0; i < 32; i++)
+        s_fr.twinkle[i] = 0.55f + 0.45f * sinf(s_t * 2.2f + i);
+    s_fr.rain_alpha = 0.7f * jq_sky_rain(s_wet);
+    s_fr.clima_cena = clima_scene();
+    /* vida no pomar */
+    for (int i = 0; i < 3; i++) {
+        float k = fmodf(s_t * 0.22f + i / 3.0f, 1.0f);
+        s_fr.smoke_cx[i] = 205 - (int)(10 * k) + (int)(3 * sinf(k * 6.0f + i));
+        s_fr.smoke_cy[i] = 96 - (int)(30 * k);
+        s_fr.smoke_r[i] = 2 + (int)(4 * k);
+        s_fr.smoke_alpha[i] = 55 - (int)(45 * k);
+    }
+    for (int i = 0; i < 5; i++) {
+        float k = fmodf(s_t * 0.11f + i * 0.213f, 1.0f);
+        s_fr.leaf_x[i] = 18 + (i * 23) % 80 + (int)(9 * sinf(k * 9.0f + i))
+                       + (int)(20 * k);
+        s_fr.leaf_y[i] = 58 + (int)(132 * k);
+        s_fr.leaf_flip[i] = ((int)(s_t * 4) + i) & 1;
+    }
+    s_fr.bfly_x = 150 + (int)(34 * sinf(s_t * 0.7f));
+    s_fr.bfly_y = 92 + (int)(12 * sinf(s_t * 1.9f));
+    s_fr.bfly_w = ((int)(s_t * 8) & 1) ? 4 : 2;
+    /* temperatura no Juca */
+    for (int i = 0; i < 3; i++) {
+        float k = fmodf(s_t * 0.5f + i / 3.0f, 1.0f);
+        s_fr.breath_off[i] = (int)(18 * k);
+        s_fr.breath_cy[i] = 144 - (int)(9 * k);
+        s_fr.breath_r[i] = 3 + (int)(5 * k);
+        s_fr.breath_alpha[i] = (int)(80 * (1.0f - k) * s_temp_cold);
+    }
+    {
+        static const short GY[3] = { 96, 90, 82 };
+        for (int i = 0; i < 3; i++)
+            s_fr.sweat_gy[i] = GY[i]
+                + (int)fmodf(s_t * 24.0f + i * 19.0f, 30.0f);
+    }
+    s_fr.tongue_balanco = (int)(1.5f * sinf(s_t * 7.0f));
+    /* geometria do Juca por pagina (respiracao) */
+    for (int pg = 0; pg < PAGE_COUNT; pg++) {
+        int span = JQ_DOG_W * PLACE[pg].scale_pct / 100;
+        int tall = span + (int)(1.6f + 1.6f * sinf(s_t * 2.6f));
+        s_fr.dog_span[pg] = span;
+        s_fr.dog_tall[pg] = tall;
+        s_fr.dog_top[pg] = PLACE[pg].y + span - tall;
+        s_fr.dog_dx[pg] = PLACE[pg].x
+            + (pg == PAGE_HOME && s_temp_cold > 0.2f
+               && sinf(s_t * 26.0f) > 0.3f ? 1 : 0);
+    }
+    for (int i = 0; i < 3; i++) {
+        float k = fmodf(s_t * 0.45f + i / 3.0f, 1.0f);
+        s_fr.heart_hx[i] = (i & 1 ? 66 : 166) + (int)(5 * sinf(k * 8.0f + i));
+        s_fr.heart_hy[i] = 128 - (int)(46 * k);
+        float ph = fmodf(s_t * 1.6f + i * 0.33f, 1.0f);
+        s_fr.act_dot_r[i] = ph < 0.5f ? 3 + (int)(3 * ph * 2)
+                                      : 6 - (int)(3 * (ph - 0.5f) * 2);
+    }
+    for (int i = 0; i < 16; i++) {
+        s_fr.pop[i] = ui_pop_in(s_t - s_ui_t0 - 0.05f * i);
+        s_fr.float_y[i] = 0.7f * sinf(s_t * 2.0f + i);
+    }
+    s_fr.press_s = ui_press(s_t - s_press_t);
 }
 static void goto_page(int page) {
     if (page == PAGE_AOD && s_page != PAGE_AOD) s_aod_start = s_t;
@@ -1031,6 +1226,7 @@ static void ensure_init(void) {
         const char *anim = getenv("JQ_SIM_AOD_ANIM");
         s_aod_start = anim ? -0.6f * (float)atof(anim) : -10.0f;
     }
+    frame_prep();
 }
 
 uint32_t muse_pixel_accent(muse_mode_t mode) {
@@ -1830,6 +2026,7 @@ void muse_pixel_render(const muse_pose_t *p) {
     }
     if (s_page != s_ui_page) { s_ui_page = s_page; s_ui_t0 = s_t; } /* entrada */
     face_update(dt_ms);
+    frame_prep(); /* hoist: desenho so le daqui (perf 29/12/2026) */
 }
 
 /* ---------- overlays desenhados por codigo ---------- */
@@ -1943,8 +2140,7 @@ static int activity_face_overlay(int lx, int ly, uint16_t *out) {
     if (s_act == JQ_ACT_PENSANDO) {
         for (int i = 0; i < 3; i++) {
             int cx = 166 + 15 * i, cy = 108 - 5 * i;
-            float ph = fmodf(s_t * 1.6f + i * 0.33f, 1.0f);
-            int r = ph < 0.5f ? 3 + (int)(3 * ph * 2) : 6 - (int)(3 * (ph - 0.5f) * 2);
+            int r = s_fr.act_dot_r[i];
             if (in_circle(lx, ly, cx, cy, r + 2)) {
                 *out = in_circle(lx, ly, cx, cy, r)
                      ? rgb565(180, 92, 255) : rgb565(255, 248, 235);
@@ -2265,26 +2461,21 @@ static uint16_t home_ambient(int lx, int ly, uint16_t px) {
     if (s_page != PAGE_HOME && s_page != PAGE_NAVEGACAO) return px;
     if (s_env != ENV_CHUVA) {
         for (int i = 0; i < 3; i++) {
-            float k = fmodf(s_t * 0.22f + i / 3.0f, 1.0f);
-            int cx = 205 - (int)(10 * k) + (int)(3 * sinf(k * 6.0f + i));
-            int cy = 96 - (int)(30 * k);
-            if (in_circle(lx, ly, cx, cy, 2 + (int)(4 * k)))
-                px = blend565(px, rgb565(240, 240, 245), 55 - (int)(45 * k));
+            if (in_circle(lx, ly, s_fr.smoke_cx[i], s_fr.smoke_cy[i],
+                          s_fr.smoke_r[i]))
+                px = blend565(px, rgb565(240, 240, 245), s_fr.smoke_alpha[i]);
         }
     }
     if (s_env != ENV_NOITE) {
         for (int i = 0; i < 5; i++) {
-            float k = fmodf(s_t * 0.11f + i * 0.213f, 1.0f);
-            int x = 18 + (i * 23) % 80 + (int)(9 * sinf(k * 9.0f + i)) + (int)(20 * k);
-            int y = 58 + (int)(132 * k), flip = ((int)(s_t * 4) + i) & 1;
-            int dx = lx - x, dy = ly - y;
+            int flip = s_fr.leaf_flip[i];
+            int dx = lx - s_fr.leaf_x[i], dy = ly - s_fr.leaf_y[i];
             if (dx * dx * (flip ? 1 : 3) + dy * dy * (flip ? 3 : 1) <= 12)
                 px = i & 1 ? rgb565(196, 222, 88) : rgb565(118, 186, 72);
         }
     }
     if (s_env == ENV_DIA) {
-        int x = 150 + (int)(34 * sinf(s_t * 0.7f)), y = 92 + (int)(12 * sinf(s_t * 1.9f));
-        int w = ((int)(s_t * 8) & 1) ? 4 : 2, dx = lx - x, dy = ly - y;
+        int w = s_fr.bfly_w, dx = lx - s_fr.bfly_x, dy = ly - s_fr.bfly_y;
         if (dx >= -w && dx <= w && dy >= -3 && dy <= 2 && (dx > 0 ? dx : -dx) >= 1)
             px = rgb565(255, 176, 60);
         else if (dx == 0 && dy >= -2 && dy <= 2)
@@ -2300,12 +2491,12 @@ static uint16_t temp_dog_overlay(int lx, int ly, uint16_t px) {
     if (s_page != PAGE_HOME) return px;
     if (s_temp_cold > 0.15f) {
         for (int i = 0; i < 3; i++) {
-            float k = fmodf(s_t * 0.5f + i / 3.0f, 1.0f);
-            int r = 3 + (int)(5 * k), cy = 144 - (int)(9 * k);
-            int alpha = (int)(80 * (1.0f - k) * s_temp_cold);
+            int alpha = s_fr.breath_alpha[i];
             if (alpha <= 0) continue;
-            if (in_circle(lx, ly, 88 - (int)(18 * k), cy, r)
-                || in_circle(lx, ly, 144 + (int)(18 * k), cy, r))
+            if (in_circle(lx, ly, 88 - s_fr.breath_off[i],
+                          s_fr.breath_cy[i], s_fr.breath_r[i])
+                || in_circle(lx, ly, 144 + s_fr.breath_off[i],
+                             s_fr.breath_cy[i], s_fr.breath_r[i]))
                 px = blend565(px, rgb565(235, 245, 255), alpha);
         }
     }
@@ -2314,7 +2505,7 @@ static uint16_t temp_dog_overlay(int lx, int ly, uint16_t px) {
         int n = s_temp_heat > 0.7f ? 3 : 2;
         for (int i = 0; i < n; i++) {
             int gx = GOTA[i][0];
-            int gy = GOTA[i][1] + (int)fmodf(s_t * 24.0f + i * 19.0f, 30.0f);
+            int gy = s_fr.sweat_gy[i];
             int corpo = in_circle(lx, ly, gx, gy + 4, 3)
                      || (ly >= gy - 3 && ly < gy + 4
                          && abs(lx - gx) <= (ly - (gy - 3)) / 3);
@@ -2323,7 +2514,7 @@ static uint16_t temp_dog_overlay(int lx, int ly, uint16_t px) {
             if (lx == gx - 1 && ly == gy + 3) px = rgb565(240, 250, 255);
         }
         if (s_temp_heat > 0.4f) { /* lingua pra fora, ofegando */
-            int balanco = (int)(1.5f * sinf(s_t * 7.0f));
+            int balanco = s_fr.tongue_balanco;
             if (in_rrect(lx, ly, 109, 145, 123, 158 + balanco, 6)) {
                 int borda = !in_rrect(lx, ly, 111, 147, 121, 156 + balanco, 5);
                 px = borda ? rgb565(196, 84, 104)
@@ -2369,7 +2560,7 @@ static int nuvem(int lx, int ly, int cx, int cy, int s) {
  * (x68..164 y16..50) nao tingem: dado legivel em todas. O Juca e
  * desenhado depois (acessorio em clima_accessory). */
 static uint16_t clima_bg(int lx, int ly, uint16_t c) {
-    int cena = clima_scene();
+    int cena = s_fr.clima_cena;
     if (cena < 0) return c; /* sem rede: comportamento atual */
     int protegido = (lx >= 102 && lx <= 216 && ly >= 96 && ly <= 184)
                  || (lx >= 78 && lx <= 154 && ly >= 20 && ly <= 46)
@@ -2426,7 +2617,7 @@ static uint16_t clima_bg(int lx, int ly, uint16_t c) {
  * (42,139) e (80,139) logicos nesta pagina. */
 static uint16_t clima_accessory(int lx, int ly, uint16_t px) {
     if (s_page != PAGE_CLIMA) return px;
-    int cena = clima_scene();
+    int cena = s_fr.clima_cena;
     if (cena == JQ_CLIMA_SOL) {
         int lente = (lx >= 27 && lx <= 57 && ly >= 130 && ly <= 147)
                  || (lx >= 65 && lx <= 95 && ly >= 130 && ly <= 147);
@@ -2463,31 +2654,31 @@ static uint16_t clima_accessory(int lx, int ly, uint16_t px) {
     return px;
 }
 
-/* Cor do fundo. Na Home mistura dia/chuva/noite e desenha o ceu vivo. */
+/* Cor do fundo. Na Home mistura dia/chuva/noite e desenha o ceu vivo.
+ * Fatores/posicoes vem do preparo por frame (s_fr). */
 static uint16_t bg_px(int lx, int ly) {
     int k = ly * JQ_ART_W + lx;
     const uint8_t *pix = bg_pix();
     if (pix == jq_bg_clima) return clima_bg(lx, ly, bg_pal()[pix[k]]);
     if (pix != jq_bg_home_dia && pix != jq_bg_home_noite && pix != jq_bg_home_chuva)
         return bg_pal()[pix[k]];
-    float nuv = jq_sky_clouds(s_wet), min = (float)(s_hour * 60 + s_min);
-    float warm = jq_sky_warm(min) * (1.0f - nuv);
     uint16_t c = jq_bg_home_dia_pal[jq_bg_home_dia[k]];
-    if (nuv > 0) c = blend565(c, jq_bg_home_chuva_pal[jq_bg_home_chuva[k]], (int)(100 * nuv));
-    if (s_night > 0) c = blend565(c, jq_bg_home_noite_pal[jq_bg_home_noite[k]], (int)(100 * s_night));
+    if (s_fr.nuv > 0) c = blend565(c, jq_bg_home_chuva_pal[jq_bg_home_chuva[k]], s_fr.nuv_pct);
+    if (s_night > 0) c = blend565(c, jq_bg_home_noite_pal[jq_bg_home_noite[k]], s_fr.night_pct);
     int ceu = (jq_sky_mask[k >> 3] >> (k & 7)) & 1;
-    if (warm > 0)
-        c = blend565(c, rgb565(255, 128, 72), (int)(warm * (ceu ? 15 + ly * 45 / 140 : 12)));
+    if (s_fr.warm > 0)
+        c = blend565(c, rgb565(255, 128, 72),
+                     ceu ? s_fr.warm_ceu_pct[ly] : s_fr.warm_chao_pct);
     /* temperatura: frio puxa azulado, calor puxa dourado (gradual;
      * icones/bolinhas sao overlay depois e nao tingem) */
     if (s_temp_cold > 0)
-        c = blend565(c, rgb565(82, 122, 178), (int)(30 * s_temp_cold));
+        c = blend565(c, rgb565(82, 122, 178), s_fr.cold_pct);
     if (s_temp_heat > 0)
-        c = blend565(c, rgb565(255, 172, 66), (int)(15 * s_temp_heat));
+        c = blend565(c, rgb565(255, 172, 66), s_fr.heat_pct);
     if (!ceu) return c;
 
-    int ax, ay, lua = jq_sky_body(min, &ax, &ay);
-    int luz = (int)(100 * (1.0f - nuv)); /* o astro some atras do tempo fechado */
+    int ax = s_fr.ax, ay = s_fr.ay, lua = s_fr.lua;
+    int luz = s_fr.luz; /* o astro some atras do tempo fechado */
     if (luz > 0 && lx > ax - 32 && lx < ax + 32 && ly > ay - 32 && ly < ay + 32) {
         if (in_circle(lx, ly, ax, ay, 13)) {
             if (!lua || !in_circle(lx, ly, ax + 7, ay - 5, 12))
@@ -2502,16 +2693,14 @@ static uint16_t bg_px(int lx, int ly) {
     }
     /* nuvens de tempo bom, passeando devagar */
     for (int i = 0; i < 2; i++) {
-        int cx = (int)fmodf(s_t * (2.0f + i) + 130 * i + 90, 280.0f) - 24;
-        if (nuvem(lx, ly, cx, 46 + 30 * i, 9 - i * 2))
-            c = blend565(c, rgb565(255, 248, 235), (int)(80 * (1 - s_night * 0.7f)));
+        if (nuvem(lx, ly, s_fr.cloud_cx[i], 46 + 30 * i, 9 - i * 2))
+            c = blend565(c, rgb565(255, 248, 235), s_fr.cloud_alpha);
     }
     /* as de chuva entram pelos lados e saem do mesmo jeito */
-    static const short N[5][3] = { { 40, 30, 17 }, { 120, 24, 20 }, { 196, 40, 16 },
-                                   { 84, 60, 12 }, { 166, 70, 11 } };
-    for (int i = 0; nuv > 0 && i < 5; i++) {
-        int cx = N[i][0] + (int)((i & 1 ? 230.0f : -230.0f) * (1.0f - nuv));
-        if (nuvem(lx, ly, cx, N[i][1], N[i][2])) {
+    static const short N[5][2] = { { 30, 17 }, { 24, 20 }, { 40, 16 },
+                                   { 60, 12 }, { 70, 11 } };
+    for (int i = 0; s_fr.nuv > 0 && i < 5; i++) {
+        if (nuvem(lx, ly, s_fr.raincloud_cx[i], N[i][0], N[i][1])) {
             c = blend565(c, s_night > 0.5f ? rgb565(70, 78, 104) : rgb565(140, 152, 166), 90);
             break;
         }
@@ -4162,10 +4351,10 @@ static uint16_t ui_button(uint16_t px, float fx, float fy, float cx, float cy, f
                           const uint8_t c[3], jq_icon_t icon, int ordem) {
     float x = fx - cx, y = fy - cy;
     if (x < -r - 7 || x > r + 7 || y < -r - 7 || y > r + 9) return px;
-    float s = ui_pop_in(s_t - s_ui_t0 - 0.05f * ordem);
-    if (fabsf(cx - s_press_x) < 2 && fabsf(cy - s_press_y) < 2) s *= ui_press(s_t - s_press_t);
+    float s = s_fr.pop[ordem & 15];
+    if (fabsf(cx - s_press_x) < 2 && fabsf(cy - s_press_y) < 2) s *= s_fr.press_s;
     if (s <= 0.02f) return px;
-    y -= 0.7f * sinf(s_t * 2.0f + ordem); /* flutua de leve */
+    y -= s_fr.float_y[ordem & 15]; /* flutua de leve (preparo) */
     x /= s; y /= s;
     float sombra = ui_circle(x, y - 3.0f, r);
     if (sombra < 4.0f) px = ui_mix(px, 0, 0.34f * ui_min(1.0f, (4.0f - sombra) / 5.0f));
@@ -4187,62 +4376,33 @@ static uint16_t ui_button(uint16_t px, float fx, float fy, float cx, float cy, f
 /* Texto na resolucao real, com sombra. */
 static uint16_t ui_text(uint16_t px, const char *s, int cx, int y, int scale,
                         int hx, int hy) {
+    /* caixa delimitadora: fora dela nem chama text_hit (perf) */
+    int w = (int)strlen(s) * 4 * scale - scale;
+    int x0 = cx * 2 - w / 2;
+    if (hx < x0 || hx >= x0 + w + 2 || hy < y * 2 || hy >= y * 2 + 5 * scale + 2)
+        return px;
     if (text_hit(s, cx * 2, y * 2, scale, hx, hy)) return rgb565(255, 250, 240);
     if (text_hit(s, cx * 2 + 2, y * 2 + 2, scale, hx, hy)) return ui_mix(px, 0, 0.6f);
     return px;
 }
 
-/* Ceu do menu: cores por hora (interpoladas), astro, estrelas, serras, chuva. */
+/* Ceu do menu: gradiente da LUT do preparo (linha x dither), astro,
+ * estrelas, serras e chuva por cima. Sem cache escrito no desenho:
+ * as faixas do LVGL leem s_fr em paralelo (perf 29/12/2026). */
 static uint16_t ui_sky(float fx, float fy, int hx, int hy) {
-    static const short H[7] = { 0, 320, 370, 480, 960, 1085, 1170 };
-    static const uint8_t TOP[7][3] = { {14,18,52}, {26,28,70}, {92,96,168}, {70,150,232},
-                                       {66,140,224}, {96,86,160}, {18,22,60} };
-    static const uint8_t BOT[7][3] = { {52,48,100}, {88,70,128}, {255,158,120}, {188,226,255},
-                                       {200,226,250}, {255,140,92}, {60,50,104} };
-    float min = (float)(s_hour * 60 + s_min);
-    float nuv = jq_sky_clouds(s_wet);
-    if (s_wx_ok && s_wx.cond == JQ_WX_CLOUDY && nuv < 0.55f) nuv = 0.55f;
-    /* Sem cache estatico: o LVGL desenha faixas em paralelo e estado
-     * compartilhado aqui corrompia linhas/rotulos no simulador. */
-    int rgb[3];
-    {
-        int i = 6;
-        while (i > 0 && min < H[i]) i--;
-        int j = (i + 1) % 7;
-        float a = H[i], b = j ? H[j] : 1440.0f, k = (min - a) / (b - a);
-        float g = ui_max(0, ui_min(1, fy / 190.0f));
-        for (int n = 0; n < 3; n++) {
-            float t = TOP[i][n] + (TOP[j][n] - TOP[i][n]) * k;
-            float u = BOT[i][n] + (BOT[j][n] - BOT[i][n]) * k;
-            float v = t + (u - t) * g;
-            v += (120.0f * (1.0f - 0.6f * s_night) - v) * 0.62f * nuv; /* tempo fecha */
-            /* temperatura no cenario, igual Home: frio azulado, calor dourado */
-            static const float FRIO[3] = { 82, 122, 178 };
-            static const float QUENTE[3] = { 255, 172, 66 };
-            v += (FRIO[n] - v) * 0.30f * s_temp_cold;
-            v += (QUENTE[n] - v) * 0.15f * s_temp_heat;
-            rgb[n] = (int)v;
-        }
-    }
-    int c[3];
-    static const signed char BAYER[4] = { -3, 1, 3, -1 }; /* sem faixas no degrade */
-    int bayer = BAYER[(hx & 1) | ((hy & 1) << 1)];
-    for (int n = 0; n < 3; n++) {
-        /* dither na escala do passo RGB565 de cada canal (verde e mais fino) */
-        int w = rgb[n] + (n == 1 ? bayer / 2 : bayer);
-        c[n] = w < 0 ? 0 : w > 255 ? 255 : w;
-    }
-    uint16_t px = rgb565(c[0], c[1], c[2]);
+    float nuv = s_fr.ui_nuv;
+    uint16_t px = s_fr.grad[hy < 0 ? 0 : hy > 465 ? 465 : hy]
+                            [(hx & 1) | ((hy & 1) << 1)];
     if (s_night > 0.2f && fy < 130 && nuv < 0.6f) {
         int gx = (int)(fx / 17), gy = (int)(fy / 17);
         unsigned h = (unsigned)(gx * 73 + gy * 151) * 2654435761u;
         float ex = gx * 17 + 3 + (h >> 8) % 11, ey = gy * 17 + 3 + (h >> 16) % 11;
         if ((h & 3) == 0 && fabsf(fx - ex) < 1.5f && fabsf(fy - ey) < 1.5f)
             px = ui_mix(px, rgb565(255, 248, 214),
-                        s_night * (0.55f + 0.45f * sinf(s_t * 2.2f + (h & 31))) * (1 - nuv)
+                        s_night * s_fr.twinkle[h & 31] * (1 - nuv)
                         * ui_cov(ui_circle(fx - ex, fy - ey, 0.8f)));
     }
-    int ax, ay, lua = jq_sky_body(min, &ax, &ay);
+    int ax = s_fr.ax, ay = s_fr.ay, lua = s_fr.lua;
     float x = fx - ax, y = fy - ay;
     if (x > -40 && x < 40 && y > -40 && y < 40 && nuv < 1) {
         float d = ui_circle(x, y, 11);
@@ -4254,31 +4414,26 @@ static uint16_t ui_sky(float fx, float fy, int hx, int hy) {
         if (lua) d = ui_max(d, -ui_circle(x - 6, y + 4, 10));
         px = ui_mix(px, lua ? rgb565(250, 246, 220) : rgb565(255, 246, 190), ui_cov(d) * (1 - nuv));
     }
-    static const float NX[3] = { 10, 120, 200 }, NY[3] = { 52, 30, 78 };
+    static const float NY[3] = { 52, 30, 78 };
     for (int n = 0; n < 3; n++) { /* nuvens passando */
-        float cx = fmodf(NX[n] + s_t * (3.0f + n), 300.0f) - 34, dx = fx - cx, dy = fy - NY[n];
+        float dx = fx - s_fr.ui_cloud_cx[n], dy = fy - NY[n];
         if (dx < -34 || dx > 34 || dy < -20 || dy > 14) continue;
         float d = ui_min(ui_box(dx, dy - 3, 25, 7, 7), ui_min(ui_circle(dx + 8, dy, 10),
                          ui_circle(dx - 6, dy + 3, 13)));
-        uint16_t cor = ui_mix(rgb565(255, 250, 244), rgb565(80, 88, 116), s_night * 0.8f);
-        cor = ui_mix(cor, rgb565(124, 134, 150), nuv * 0.8f);
-        px = ui_mix(px, cor, ui_cov(d) * (0.45f + 0.45f * nuv));
+        px = ui_mix(px, s_fr.nuvem_cor, ui_cov(d) * s_fr.nuvem_alpha);
     }
-    float serra1 = 168 + 10 * sinf(fx * 0.038f + 1.0f) + 4 * sinf(fx * 0.11f);
-    float serra2 = 192 + 9 * sinf(fx * 0.027f + 4.0f);
-    uint16_t serra1_cor = ui_mix(rgb565(104, 156, 150), rgb565(26, 44, 74), s_night);
-    uint16_t serra2_cor = ui_mix(rgb565(72, 150, 78), rgb565(16, 44, 46), s_night);
-    serra1_cor = ui_mix(serra1_cor, rgb565(82, 122, 178), 0.22f * s_temp_cold);
-    serra2_cor = ui_mix(serra2_cor, rgb565(82, 122, 178), 0.22f * s_temp_cold);
-    serra1_cor = ui_mix(serra1_cor, rgb565(255, 172, 66), 0.10f * s_temp_heat);
-    serra2_cor = ui_mix(serra2_cor, rgb565(255, 172, 66), 0.10f * s_temp_heat);
-    px = ui_mix(px, serra1_cor, ui_cov(serra1 - fy));
-    px = ui_mix(px, serra2_cor, ui_cov(serra2 - fy));
+    {
+        int sx = hx < 0 ? 0 : hx > 465 ? 465 : hx;
+        px = ui_mix(px, s_fr.serra1_cor, ui_cov(s_fr.serra1[sx] - fy));
+        px = ui_mix(px, s_fr.serra2_cor, ui_cov(s_fr.serra2[sx] - fy));
+    }
     if (s_wet > 0.4f) { /* chuva */
         int col = (int)(fx / 9);
-        float queda = fmodf(fy - s_t * 130.0f - col * 47 + 9000.0f, 46.0f);
-        if (fabsf(fx - col * 9 - 4) < 0.6f && queda < 8)
-            px = ui_mix(px, rgb565(200, 224, 245), 0.7f * jq_sky_rain(s_wet));
+        if (fabsf(fx - col * 9 - 4) < 0.6f) {
+            float queda = fmodf(fy - s_t * 130.0f - col * 47 + 9000.0f, 46.0f);
+            if (queda < 8)
+                px = ui_mix(px, rgb565(200, 224, 245), s_fr.rain_alpha);
+        }
     }
     return px;
 }
@@ -4288,6 +4443,11 @@ static uint16_t ui_sky(float fx, float fy, int hx, int hy) {
 /* A fonte 3x5 so e legivel em maiusculas: converte aqui. cy = centro. */
 static uint16_t ui_text_left(uint16_t px, const char *s, int x, int cy,
                              int scale, int hx, int hy) {
+    /* caixa delimitadora antes de copiar/converter (perf) */
+    int wn = (int)strlen(s) * 4 * scale - scale;
+    if (hx < x * 2 - 4 || hx > x * 2 + wn + 4
+        || hy < cy * 2 - 5 * scale - 4 || hy > cy * 2 + 5 * scale + 4)
+        return px;
     char up[48];
     size_t n = 0;
     for (; s[n] && n < sizeof up - 1; n++)
@@ -4471,10 +4631,10 @@ static uint16_t ui_fidgets_pixel(int lx, int ly, int hx, int hy) {
         int cx = FG_MENU[i].x, cy = FG_MENU[i].y;
         if (lx < cx - 30 || lx > cx + 30 || ly < cy - 26 || ly > cy + 34) continue;
         px = ui_button(px, fx, fy, cx, cy, 18, COR[i], i == 11 ? JQI_VOLTAR : JQI_NADA, i);
-        float s = ui_pop_in(s_t - s_ui_t0 - 0.05f * i);
+        float s = s_fr.pop[i];
         if (i < 11 && s >= 0.99f) {
             /* encolhe o desenho pra caber dentro do disco */
-            float yy = fy - 0.7f * sinf(s_t * 2.0f + i) - cy;
+            float yy = fy - s_fr.float_y[i] - cy;
             float a = fg_icon(KIND[i], cx + (int)lroundf((fx - cx) * 1.3f),
                               cy + (int)lroundf(yy * 1.3f), cx, cy);
             if (a > 0) px = ui_mix(px, 0xFFFF, a);
@@ -4496,8 +4656,8 @@ static uint16_t ui_care(uint16_t px, int hx, int hy) {
     for (int i = 0; i < 6; i++) {
         float x = fx - CARE[i].x, y = fy - CARE[i].y;
         if (x < -27 || x > 27 || y < -27 || y > 32) continue;
-        float s = ui_pop_in(s_t - s_ui_t0 - 0.05f * i);
-        float yy = y - 0.7f * sinf(s_t * 2.0f + i);
+        float s = s_fr.pop[i];
+        float yy = y - s_fr.float_y[i];
         float anel = fabsf(ui_circle(x, yy, 19.5f * s)) - 1.7f;
         if (anel < 0.5f && s > 0.5f) {
             float volta = atan2f(x, -yy) / 6.2831853f; /* 0 no topo, horario */
@@ -4607,12 +4767,10 @@ static uint16_t pixel_at(int lx, int ly, int hx, int hy) {
     /* cena + sprite */
     uint16_t px = bg_px(lx, ly);
     px = home_ambient(lx, ly, px);
-    int dx = PLACE[s_page].x, dy;
-    if (s_page == PAGE_HOME && s_temp_cold > 0.2f
-        && sinf(s_t * 26.0f) > 0.3f) dx += 1; /* tremidinha de frio */
-    int span = JQ_DOG_W * PLACE[s_page].scale_pct / 100;
-    int tall = span + (int)(1.6f + 1.6f * sinf(s_t * 2.6f)); /* respirando */
-    int top = PLACE[s_page].y + span - tall;
+    int dx = s_fr.dog_dx[s_page], dy;
+    int span = s_fr.dog_span[s_page];
+    int tall = s_fr.dog_tall[s_page]; /* respirando (preparo) */
+    int top = s_fr.dog_top[s_page];
     dy = top;
     if (lx >= dx && lx < dx + span && ly >= dy && ly < dy + tall) {
         int sx = (lx - dx) * JQ_DOG_W / span;
@@ -4628,9 +4786,8 @@ static uint16_t pixel_at(int lx, int ly, int hx, int hy) {
     /* coracoezinhos subindo quando ele esta feliz */
     if (s_page == PAGE_HOME && s_dog == D_FELIZ) {
         for (int i = 0; i < 3; i++) {
-            float k = fmodf(s_t * 0.45f + i / 3.0f, 1.0f);
-            int hx = (i & 1 ? 66 : 166) + (int)(5 * sinf(k * 8.0f + i));
-            int hy = 128 - (int)(46 * k);
+            int hx = s_fr.heart_hx[i];
+            int hy = s_fr.heart_hy[i];
             if (in_circle(lx, ly, hx - 3, hy, 3) || in_circle(lx, ly, hx + 3, hy, 3)
                 || (ly >= hy && ly <= hy + 7 && abs(lx - hx) <= 7 - (ly - hy)))
                 px = rgb565(255, 106, 138);
@@ -4658,6 +4815,12 @@ uint16_t muse_pixel_cell_rgb565(int x, int y) {
 static uint16_t ui_layer(uint16_t px, int hx, int hy) {
     if (s_popup_until > s_t) return px; /* popup de dado por cima */
     float fx = hx * 0.5f, fy = hy * 0.5f;
+    /* caixa delimitadora dos botoes: fora dela nem chama ui_button */
+    if (s_page == PAGE_HOME
+        && !((fy >= 168 && fy <= 218) || (fy >= 46 && fy <= 90
+              && fx >= 182 && fx <= 226)))
+        return px;
+    if (s_page == PAGE_CUIDAR && (fy < 42 || fy > 238)) return px;
     static const uint8_t ROXO[3] = { 112, 98, 140 };
     if (s_page == PAGE_HOME) {
         static const uint8_t ROSA[3] = { 232, 86, 130 }, OURO[3] = { 226, 156, 46 },
@@ -4678,22 +4841,98 @@ static uint16_t ui_layer(uint16_t px, int hx, int hy) {
     return px;
 }
 
-/* Telas com texto e botoes finos: o SDK so repinta a celula cujo ponto de
- * amostra mudou, e sobravam restos do quadro anterior (patch em muse_ui.c). */
+/* Redesenho sob demanda (perf 29/12/2026): o SDK pergunta o modo a
+ * cada frame (patch JUQUINHA_REDRAW no install_v3). Configs/Wi-Fi
+ * parados nao repintam: assinatura do conteudo (rolagem, valores,
+ * estado do Wi-Fi, segundo) manda. Home/Menu/Cuidar repintam
+ * inteiros no teto de 12,5 fps. Troca de tela sempre repinta, pra
+ * nao sobrar resto de texto fino do quadro anterior. */
+static unsigned cfg_signature(void) {
+    unsigned h = 2166136261u;
+    int vals[16] = { s_page, s_cfg_scroll, s_cfg_sleep_s,
+        s_cfg_sleep_charged, s_cfg_brightness, s_cfg_volume,
+        s_cfg_speaker, s_cfg_wifi_on, s_cfg_haptics, s_cfg_sons,
+        s_cfg_ble_on, s_cfg_ap_count, (int)s_cfg_ap_gen,
+        (int)s_cfg_wifi.state, s_battery_pct, (int)s_t };
+    for (int i = 0; i < 16; i++) {
+        h ^= (unsigned)(vals[i] + 0x9e3779b9u + (h << 6) + (h >> 2));
+        h *= 16777619u;
+    }
+    for (int i = 0; i < JQ_CFG_COUNT; i++)
+        for (const char *c = s_cfg_val[i]; *c; c++)
+            h = (h ^ (unsigned char)*c) * 16777619u;
+    for (const char *c = s_cfg_wifi.ssid; *c; c++)
+        h = (h ^ (unsigned char)*c) * 16777619u;
+    for (const char *c = s_cfg_wifi_msg; *c; c++)
+        h = (h ^ (unsigned char)*c) * 16777619u;
+    for (int i = 0; i < s_cfg_ap_count && i < 6; i++) {
+        for (const char *c = s_cfg_aps[i].ssid; *c; c++)
+            h = (h ^ (unsigned char)*c) * 16777619u;
+        h = (h ^ (unsigned)s_cfg_aps[i].secure) * 16777619u;
+    }
+    h = (h ^ (unsigned)jq_cfg_confirming(&s_cfg_confirm, 1, fg_now_ms()))
+      * 16777619u;
+    h = (h ^ (unsigned)muse_wifi_scanning()) * 16777619u;
+    h = (h ^ (unsigned)(s_hour * 60 + s_min)) * 16777619u;
+    return h;
+}
+int juquinha_redraw_mode(void) {
+    static int last_page = -1, last_bucket = -1;
+    static unsigned last_sig;
+    jq_redraw_kind_t kind =
+        s_page == PAGE_CONFIGS || s_page == PAGE_WIFI
+            ? JQ_REDRAW_KIND_STATIC
+        : s_page == PAGE_HOME || s_page == PAGE_NAVEGACAO
+          || s_page == PAGE_MENU || s_page == PAGE_CUIDAR
+            ? JQ_REDRAW_KIND_ANIMATED : JQ_REDRAW_KIND_PARTIAL;
+    unsigned sig = kind == JQ_REDRAW_KIND_STATIC ? cfg_signature() : 0;
+    int bucket = (int)(s_t / 0.08f); /* teto de 12,5 fps */
+    jq_redraw_t mode = jq_redraw_decide(kind, sig, last_sig, bucket,
+                                        last_bucket, s_page != last_page);
+    if (mode == JQ_REDRAW_FULL) {
+        last_sig = sig;
+        last_bucket = bucket;
+    }
+    last_page = s_page;
+    return (int)mode;
+}
+/* Compat com patch antigo do SDK: repinta inteira nas telas finas. */
 int juquinha_full_redraw(void) {
-    return s_page == PAGE_CONFIGS || s_page == PAGE_WIFI || s_page == PAGE_NAVEGACAO
-        || s_page == PAGE_MENU || s_page == PAGE_CUIDAR || s_page == PAGE_HOME;
+    return s_page == PAGE_CONFIGS || s_page == PAGE_WIFI
+        || s_page == PAGE_NAVEGACAO || s_page == PAGE_MENU
+        || s_page == PAGE_CUIDAR || s_page == PAGE_HOME;
 }
 
 void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int y1) {
     ensure_init();
     int size = s_size > 0 ? s_size : 466;
+    /* Framebuffer logico por linha (perf 29/12/2026): nas telas que
+     * desenham na grade 233, cada celula e calculada uma vez e
+     * ampliada 2x, em vez de 4x por pixel de tela. Cache local da
+     * faixa: as 2 draw units do LVGL nao compartilham nada. Telas
+     * em resolucao cheia (Menu/Configs/Wi-Fi/fidgets) seguem por
+     * pixel, com ceu da LUT e botoes na caixa deles. */
+    int logico = size == 466 && s_page != PAGE_NAVEGACAO
+              && s_page != PAGE_CONFIGS && s_page != PAGE_WIFI
+              && s_page != PAGE_MENU;
+    uint16_t row[JQ_ART_W];
+    int row_ly = -1;
     for (int y = y0; y <= y1; y++, dst += stride_px) {
         int ly = y * JQ_ART_W / size;
+        if (logico && ly != row_ly) {
+            row_ly = ly;
+            int lx0 = x0 >> 1, lx1 = x1 >> 1;
+            if (lx0 < 0) lx0 = 0;
+            if (lx1 >= JQ_ART_W) lx1 = JQ_ART_W - 1;
+            for (int lx = lx0; lx <= lx1; lx++)
+                row[lx] = pixel_at(lx, ly, lx * 2, ly * 2);
+        }
         for (int x = x0; x <= x1; x++) {
             int hx = x * 466 / size; if (hx > 465) hx = 465; if (hx < 0) hx = 0;
             int hy = y * 466 / size; if (hy > 465) hy = 465; if (hy < 0) hy = 0;
-            dst[x - x0] = ui_layer(pixel_at(x * JQ_ART_W / size, ly, hx, hy), hx, hy);
+            uint16_t base = logico ? row[x >> 1]
+                                   : pixel_at(x * JQ_ART_W / size, ly, hx, hy);
+            dst[x - x0] = ui_layer(base, hx, hy);
         }
     }
 }

@@ -308,6 +308,17 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     `custom/sim-configs-ajustes-{topo,rolada,wifi}-redonda.png`.
     Limites: gesto/toque duplo de verdade e custo do redesenho
     total (FPS/bateria) só provam na placa.
+24. **Performance (29/12/2026, sem commit — prints/números pro Ti
+    julgar)**: grade lógica 233×233 calculada uma vez por linha e
+    ampliada 2× (botões suaves em 466 na caixa deles), redesenho
+    sob demanda (Configs/Wi-Fi parados pulam o frame por
+    assinatura; Home/Menu/Cuidar inteiros no teto de 12,5 fps) e
+    hoist por frame (céu/temperatura/respiração/flutuação e LUTs
+    do céu dos menus calculados uma vez no render). Visual
+    idêntico pixel a pixel em frame fixo (9 telas). Benchmark
+    desktop frame completo: Home 52,3→4,9 ms, Home chuva
+    71,5→13,0 ms, Menu 55,1→22,1 ms, Configs 47,4→19,4 ms.
+    Detalhe em `custom/README.md`; FPS/bateria reais só na placa.
 
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 

@@ -174,20 +174,40 @@ python3 - "$ROOT" <<'PYR'
 import sys
 ui = f"{sys.argv[1]}/sdk/esp32/components/muse/muse_ui.c"
 s = open(ui).read()
-if "JUQUINHA_REDRAW" not in s:
-    a = "    int size = (int)s_muse_src.header.w;\n    bool direct = muse_pixel_cell_rgb565"
-    assert s.count(a) == 1, "ancora invalidate_muse"
-    s = s.replace(a, """    /* JUQUINHA_REDRAW: tela com texto fino repinta inteira. */
+# JUQUINHA_REDRAW: modo de redesenho do renderer (perf 29/12/2026):
+# 0 = pula o frame (Configs/Wi-Fi parados), 1 = parcial do SDK,
+# 2 = repinta inteira (texto fino sem resto). Migra o bloco antigo.
+bloco_novo = """    /* JUQUINHA_REDRAW: 0 pula, 1 parcial, 2 inteira (texto fino). */
+    extern int juquinha_redraw_mode(void) __attribute__((weak));
+    if (juquinha_redraw_mode) {
+        int jq_mode = juquinha_redraw_mode();
+        if (jq_mode == 0) return;
+        if (jq_mode == 2) {
+            s_cells_valid = false;
+            lv_obj_invalidate(s_canvas);
+            return;
+        }
+    }
+"""
+bloco_velho = """    /* JUQUINHA_REDRAW: tela com texto fino repinta inteira. */
     extern int juquinha_full_redraw(void) __attribute__((weak));
     if (juquinha_full_redraw && juquinha_full_redraw()) {
         s_cells_valid = false;
         lv_obj_invalidate(s_canvas);
         return;
     }
-""" + a, 1)
+"""
+if bloco_novo in s:
+    print("patch redesenho muse_ui.c ja aplicado")
+elif bloco_velho in s:
+    s = s.replace(bloco_velho, bloco_novo, 1)
+    open(ui, "w").write(s)
+    print("patch redesenho muse_ui.c migrado")
+else:
+    a = "    int size = (int)s_muse_src.header.w;\n    bool direct = muse_pixel_cell_rgb565"
+    assert s.count(a) == 1, "ancora invalidate_muse"
+    s = s.replace(a, bloco_novo + a, 1)
     open(ui, "w").write(s)
     print("patch redesenho muse_ui.c ok")
-else:
-    print("patch redesenho muse_ui.c ja aplicado")
 PYR
 echo "v3 instalado"

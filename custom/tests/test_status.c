@@ -224,6 +224,24 @@ int main(void) {
     /* pareamento/menu/senha/app/video tomam o botao */
     assert(jq_boot_decide(100, JQ_PAGE_HOME, 0, 1, 0) == JQ_BOOT_NONE);
     assert(jq_boot_decide(100, JQ_PAGE_SONO, 1, 1, 0) == JQ_BOOT_NONE);
+    /* redesenho sob demanda: estatica por assinatura, animada por
+     * balde de 80 ms (12,5 fps), resto parcial do SDK */
+    assert(jq_redraw_decide(JQ_REDRAW_KIND_STATIC, 7, 7, 0, 0, 0)
+           == JQ_REDRAW_SKIP);
+    assert(jq_redraw_decide(JQ_REDRAW_KIND_STATIC, 8, 7, 0, 0, 0)
+           == JQ_REDRAW_FULL);
+    assert(jq_redraw_decide(JQ_REDRAW_KIND_STATIC, 7, 7, 0, 0, 1)
+           == JQ_REDRAW_FULL);
+    assert(jq_redraw_decide(JQ_REDRAW_KIND_ANIMATED, 0, 0, 5, 5, 0)
+           == JQ_REDRAW_SKIP);
+    assert(jq_redraw_decide(JQ_REDRAW_KIND_ANIMATED, 0, 0, 6, 5, 0)
+           == JQ_REDRAW_FULL);
+    assert(jq_redraw_decide(JQ_REDRAW_KIND_ANIMATED, 0, 0, 5, 5, 1)
+           == JQ_REDRAW_FULL);
+    assert(jq_redraw_decide(JQ_REDRAW_KIND_PARTIAL, 0, 0, 5, 5, 0)
+           == JQ_REDRAW_PARTIAL);
+    assert(jq_redraw_decide(JQ_REDRAW_KIND_PARTIAL, 9, 1, 6, 5, 1)
+           == JQ_REDRAW_PARTIAL);
     puts("test_status: OK");
     return 0;
 }

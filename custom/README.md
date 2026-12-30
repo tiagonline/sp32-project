@@ -1098,3 +1098,36 @@ Asserts novos em `tests/test_configs.c` (gesto + confirmação);
 `sim-configs-ajustes-{topo,rolada,wifi}-redonda.png`. Limites:
 gesto e toque duplo com dedo de verdade, e o custo do redesenho
 total em FPS/bateria, só provam na placa pareada.
+
+## Performance (29/12/2026, otimizações 1–3, sem commit)
+
+Análise mediu frame completo caro no desktop (Home/Menu/Configs) e
+estimou 6–18 fps na placa nas telas de redesenho total. Implementado
+no simulador, visual idêntico pixel a pixel (comparação de frame
+fixo antes/depois em 9 telas):
+
+1. **Grade lógica 233×233**: nas telas lógicas, `muse_pixel_scale`
+   calcula cada célula uma vez por linha (cache local da faixa, sem
+   compartilhar entre as 2 draw units) e amplia 2×; botões suaves
+   seguem em 466 dentro da caixa deles. Menu/Configs/Wi-Fi/fidgets
+   seguem por pixel.
+2. **Redesenho sob demanda**: `juquinha_redraw_mode()` (lógica pura
+   `jq_redraw_decide()` em `jq_status.h`) — Configs/Wi-Fi parados
+   pulam o frame (assinatura de rolagem/valores/Wi-Fi/segundo);
+   Home/Menu/Cuidar repintam inteiros no teto de 12,5 fps; troca de
+   tela sempre repinta. Patch `JUQUINHA_REDRAW` do `install_v3.sh`
+   migrou pro modo 0/1/2 (pula/parcial/inteira), idempotente.
+3. **Hoist por frame**: `frame_prep()` no fim do render calcula
+   respiração, céu/temperatura, nuvens, serras (LUT por coluna),
+   gradiente dos menus (LUT linha×dither, refeita só quando
+   hora/clima muda), flutuação/pop dos botões e vida do pomar uma
+   vez; o desenho só lê. Nada é escrito durante o desenho das
+   faixas em paralelo.
+
+Benchmark desktop (frame completo 466×466, melhor de 30–50):
+Home 52,3→4,9 ms, Home chuva 71,5→13,0 ms, Menu 55,1→22,1 ms,
+Configs 47,4→19,4 ms, Cuidar 21,7→9,1 ms. Configs parado:
+217 mil px/frame → 0 (só assinatura). 14 suítes verdes, install
+idempotente, build do simulador OK. Screenshots
+`sim-perf-{home-dia,menu,configs}.png`. FPS/bateria reais, toque e
+custo da arte em PSRAM só provam na placa pareada.
