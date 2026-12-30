@@ -165,6 +165,10 @@
 #include "jq_sky.h"
 #include "jq_ui.h"
 #include "jq_fgdraw.h"
+#include "jq_imu.h"
+#ifdef ESP_PLATFORM
+#include "driver/i2c_master.h"
+#endif
 #include "jq_status.h"
 #include "jq_configs.h"
 #include "muse_settings.h"
@@ -1812,6 +1816,78 @@ static int fg_page_index(void) {
     }
 }
 
+
+/* ---------- acelerometro (QMI8658, 0x6B, no I2C da placa) ----------
+ * O SDK so o liga na 1.75C; aqui lemos direto, e so nas telas que usam.
+ * Init igual ao driver provado do SDK (qmi8658_motion.c): WHO_AM_I=5,
+ * +/-2 g, low-power 21 Hz. Ao sair das telas o sensor desliga. */
+static jq_imu_t s_imu;
+#ifdef ESP_PLATFORM
+extern i2c_master_bus_handle_t bsp_i2c_get_handle(void);
+static i2c_master_dev_handle_t s_imu_dev;
+static int s_imu_falhas, s_imu_ligado;
+static int imu_read(int *x, int *y, int *z) {
+    if (s_imu_falhas > 20) return 0; /* sem sensor: desiste, o dedo vale */
+    if (!s_imu_dev) {
+        const i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+                                          .device_address = 0x6b, .scl_speed_hz = 400000 };
+        if (i2c_master_bus_add_device(bsp_i2c_get_handle(), &cfg, &s_imu_dev) != ESP_OK) {
+            s_imu_falhas++;
+            return 0;
+        }
+        uint8_t reg = 0x00, id = 0;
+        if (i2c_master_transmit_receive(s_imu_dev, &reg, 1, &id, 1, 20) != ESP_OK
+            || id != 5) { s_imu_falhas = 21; return 0; } /* nao e QMI8658 */
+        static const uint8_t INI[3][2] = { {0x02, 0x40}, {0x03, 0x0d}, {0x08, 0x21} };
+        for (int i = 0; i < 3; i++) i2c_master_transmit(s_imu_dev, INI[i], 2, 20);
+        s_imu_ligado = 1;
+    } else if (!s_imu_ligado) {
+        static const uint8_t ON[2] = {0x08, 0x21};
+        if (i2c_master_transmit(s_imu_dev, ON, 2, 20) != ESP_OK) { s_imu_falhas++; return 0; }
+        s_imu_ligado = 1;
+    }
+    uint8_t reg = 0x35, d[6];
+    if (i2c_master_transmit_receive(s_imu_dev, &reg, 1, d, 6, 20) != ESP_OK) { s_imu_falhas++; return 0; }
+    s_imu_falhas = 0;
+    int16_t v[3];
+    for (int i = 0; i < 3; i++) v[i] = (int16_t)(d[2 * i] | (d[2 * i + 1] << 8));
+    *x = v[0] * 1000 / 16384; *y = v[1] * 1000 / 16384; *z = v[2] * 1000 / 16384;
+    return *x || *y || *z;
+}
+static void imu_off(void) {
+    if (s_imu_dev && s_imu_ligado) {
+        static const uint8_t OFF[2] = {0x08, 0x00};
+        i2c_master_transmit(s_imu_dev, OFF, 2, 20);
+        s_imu_ligado = 0;
+    }
+}
+#else
+static int imu_read(int *x, int *y, int *z) { /* simulador: JQ_SIM_IMU="x,y,z" em mg */
+    const char *e = getenv("JQ_SIM_IMU");
+    return e && sscanf(e, "%d,%d,%d", x, y, z) == 3;
+}
+static void imu_off(void) {}
+#endif
+
+static void imu_tick(void) {
+    if (s_page != PAGE_BOLINHA && s_page != PAGE_LABIRINTO) {
+        s_imu.pronto = 0;
+        imu_off(); /* sensor so gasta nas telas que usam */
+        return;
+    }
+    int x, y, z;
+    if (!imu_read(&x, &y, &z)) return;
+    jq_imu_feed(&s_imu, x, y, z);
+    if (s_page == PAGE_BOLINHA && !s_fg.ball.grabbing && !s_fg.ball.dragging) {
+        jq_ball_set_tilt(&s_fg, s_imu.gx * 520.0f, s_imu.gy * 520.0f);
+        if (s_imu.shake_x != 0 || s_imu.shake_y != 0)
+            jq_ball_shake(&s_fg, s_imu.shake_x * 260.0f, s_imu.shake_y * 260.0f);
+    } else if (s_page == PAGE_LABIRINTO && !s_fg.maze.dragging) {
+        jq_maze_set_tilt(&s_fg, s_imu.gx * 460.0f, s_imu.gy * 460.0f);
+    }
+    if (s_imu.moveu) s_fg.last_touch_ms = fg_now_ms(); /* inclinar tambem e usar */
+}
+
 void muse_pixel_render(const muse_pose_t *p) {
     ensure_init();
     cfg_refresh(); /* estado real das Configs (SDK) p/ desenho/sono */
@@ -2041,6 +2117,7 @@ void muse_pixel_render(const muse_pose_t *p) {
     }
     if (s_page != s_ui_page) { s_ui_page = s_page; s_ui_t0 = s_t; } /* entrada */
     face_update(dt_ms);
+    imu_tick();
     if (fg_page_index() >= 0) /* quadro dos fidgets; som/motor saem no proximo */
         s_fg.pending_events |= jq_fgd_build(&s_fgd, fg_page_index(), &s_fg,
                                             fg_now_ms(), s_t, dt_ms / 1000.0f);

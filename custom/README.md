@@ -1169,3 +1169,33 @@ simulador OK. Screenshots
 `sim-fidgets-brancos-{menu,ziper,bolinha,apertar,spinner,dino,newton}-redonda.png`.
 Limites: toque com dedo, FPS/bateria e o teto de 12,5 fps nos
 fidgets só provam/julgam na placa pareada.
+
+## Fidgets com movimento — QMI8658 (30/12/2026, Claude parceiro)
+
+Patch 2/2 do `fidgets-com-movimento.mbox` (1/2 era os brancos,
+já no head). Novo `include/jq_imu.h` (lógica pura testável:
+amostra em mg → gravidade na tela, sinais/swap de montagem
+ajustáveis, suavização 0,35, zona morta 0,02 g, chacoalhada =
+tranco > 0,9 g, `moveu` > 0,08 g) + `tests/test_imu.c`.
+Renderer lê o QMI8658 direto no I2C da placa (0x6B) só nas
+páginas Bolinha/Labirinto — o SDK só liga o sensor na 1.75C
+(`qmi8658_motion.c`, gestos de levantar/virar); na Standard
+quem lê somos nós. Correções na integração: init alinhado ao
+driver provado do SDK (WHO_AM_I=5 conferido, CTRL2 0x0d =
+±2 g low-power 21 Hz; o patch trazia 0x06, ODR mais alto sem
+necessidade) e sensor desligado ao sair das duas telas
+(CTRL7=0; religa ao voltar) — o patch deixava ligado pra
+sempre. Sem sensor/erro: desiste após 20 falhas e o dedo
+continua valendo (arrastar inclina a mesa, pegar arremessa).
+Gravidade: bolinha gx/gy × 520, labirinto × 460 (clamps da
+física seguram); chacoalhada só na bolinha, impulso × 260.
+Inclinar renova `last_touch_ms` (não cai no sono usando).
+`imu_tick()` roda no render, fora das draw units — sem race.
+Simulador: `JQ_SIM_IMU="x,y,z"` em mg (constante; chacoalhada
+não dá pra simular assim). 16 suítes verdes, install
+idempotente, build do simulador OK. Screenshots
+`sim-fidgets-movimento-{bolinha-direita,bolinha-esquerda,labirinto}-redonda.png`
+(bolinha rolou pro canto inclinado nos dois sentidos).
+Limites: orientação real dos eixos, calibragem, consumo do
+sensor e sensação da chacoalhada só na placa pareada;
+roteiro de conferência em `../docs/roteiro-de-teste.md`.

@@ -339,6 +339,23 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     Screenshots `custom/sim-fidgets-brancos-*-redonda.png`.
     Toque/FPS/bateria reais só na placa.
 
+26. **Fidgets com movimento (30/12/2026, Claude parceiro, sem
+    commit — prints pro Ti julgar)**: inclinação de verdade na
+    Bolinha e no Labirinto pelo QMI8658 da placa (0x6B no I2C;
+    o SDK só o liga na 1.75C, aqui lê direto e só nessas duas
+    telas — ao sair, o sensor desliga). Lógica pura em
+    `jq_imu.h`: gravidade na tela com sinais/swap ajustáveis
+    (`JQ_IMU_SIGN_X/Y`, `JQ_IMU_SWAP_XY`), suavização, zona
+    morta e chacoalhada (tranco > 0,9 g vira impulso na
+    bolinha). Dedo continua mandando: pegando/arrastando, o
+    IMU não interfere. Inclinar conta como uso (não cai no
+    sono). Init igual ao driver provado do SDK (WHO_AM_I=5,
+    ±2 g, low-power 21 Hz). Simulador: `JQ_SIM_IMU="x,y,z"`
+    em mg. 16 suítes verdes (`test_imu` nova). Screenshots
+    `custom/sim-fidgets-movimento-*-redonda.png`. Eixos,
+    calibragem e bateria reais só na placa (roteiro em
+    `docs/roteiro-de-teste.md`).
+
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 
 - **Jeito fácil (firmware oficial, sem compilar)**: web flasher

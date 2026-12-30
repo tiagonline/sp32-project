@@ -19,3 +19,11 @@ Um item por vez. Anote passou / falhou e guarde o log do que falhar.
 | 12 | Cada fidget | Toque responde, volta funciona, tem som |
 | 13 | Motor no GPIO16 (se montado) | Vibra nos fidgets |
 | 14 | Uma carga inteira de uso | Anotar quanto durou |
+
+## Movimento (Bolinha e Labirinto)
+
+1. Em pé, a bolinha desce. Se subir, inverta `JQ_IMU_SIGN_Y` em `jq_imu.h`.
+2. Abaixe o lado direito: ela vai pra direita. Se for pra esquerda, inverta `JQ_IMU_SIGN_X`.
+3. Se ela andar "de lado", ligue `JQ_IMU_SWAP_XY`.
+4. Deitado na mesa, ela não sai correndo sozinha.
+5. Chacoalhe de leve: ela quica.
