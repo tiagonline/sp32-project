@@ -319,6 +319,25 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     desktop frame completo: Home 52,3→4,9 ms, Home chuva
     71,5→13,0 ms, Menu 55,1→22,1 ms, Configs 47,4→19,4 ms.
     Detalhe em `custom/README.md`; FPS/bateria reais só na placa.
+25. **Fidgets brancos sobre AMOLED (30/12/2026, Claude parceiro,
+    sem commit — prints pro Ti julgar)**: os 11 fidgets em traço
+    branco alta definição sobre preto puro, direção pedida pelo
+    Ti, física/gestos/sons/vibração intactos. Lista de formas
+    (`jq_fgdraw.h`) montada 1× por frame a partir da física e
+    amostrada em 466 com borda suave; cache de linha por faixa
+    (draw units em paralelo não compartilham). Gelatina no
+    Apertar (molas radiais + orelhas soltas; expressões neutro/
+    feliz/sarcástico/puto preservadas em traço), pêndulo no
+    puxador do zíper, rastros no spinner/bolinha e som/vibração
+    novos (tec por terço de volta do spinner, boing ao soltar o
+    Apertar). Menu de ícones segue colorido. Fidget repinta
+    inteiro no teto de 12,5 fps (linha fina branca não sobrevive
+    à amostragem parcial). Benchmark desktop frame 466: bolha
+    10,5 ms, bolhas 8,2, spinner 7,4, labirinto 7,2, violão 7,0,
+    catraca 5,6, Newton 4,4, apertar 3,9, dino 3,1, zíper 2,6,
+    bolinha 2,5. 15 suítes verdes (`test_fgdraw` nova).
+    Screenshots `custom/sim-fidgets-brancos-*-redonda.png`.
+    Toque/FPS/bateria reais só na placa.
 
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 

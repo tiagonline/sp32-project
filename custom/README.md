@@ -1131,3 +1131,41 @@ Configs 47,4→19,4 ms, Cuidar 21,7→9,1 ms. Configs parado:
 idempotente, build do simulador OK. Screenshots
 `sim-perf-{home-dia,menu,configs}.png`. FPS/bateria reais, toque e
 custo da arte em PSRAM só provam na placa pareada.
+
+## Fidgets brancos sobre AMOLED (30/12/2026, Claude parceiro, sem commit)
+
+Direção do Ti (29/12/2026): branco em alta definição sobre preto
+AMOLED puro, simples, que a placa suporte, física/gestos/sons/
+vibração intactos. Novo `include/jq_fgdraw.h`: a cada frame monta
+lista de formas (disco/anel/segmento/caixa, até 900) a partir do
+estado de `fidget.h` e amostra em 466 com cobertura suave; caixa
+envolvente por forma + cache de linha **de quem chama**
+(`jq_fgd_row_t`, um por faixa — as 2 draw units do LVGL não
+compartilham nada; correção na integração sobre o patch original).
+Renderer monta a lista no fim do render, desenha branco puro no
+`muse_pixel_scale` (fora da grade lógica, resolução real) e o
+fidget entrou no redesenho animado (inteiro no teto de 12,5 fps;
+a amostragem parcial de célula perde linha fina branca). Menu de
+ícones segue nos discos coloridos; desenho colorido antigo
+(`fg_styled`) ficou como referência sem uso.
+
+Novidades de movimento/som do parceiro: Apertar vira cabeça de
+gelatina (28 molas radiais, orelhas com mola, cara foge do dedo;
+expressões neutro/feliz/sarcástico — olhos `> <` —/puto em traço)
+com boing (`JQ_FG_BOUNCE`) ao soltar; spinner ganha rastro e tec
+a cada terço de volta (`JQ_FG_TEC`); puxador do zíper balança
+como pêndulo; bolinha/Newton com sombra e reflexo; dino
+articulado andando sobre o planeta com estrelas. Eventos novos
+saem por `pending_events` e são drenados no render seguinte
+(som/vibração pelos caminhos existentes, toggles respeitados).
+
+Benchmark desktop (build + amostragem 466×466, melhor de 30):
+bolha 10,5 ms (274 formas), bolhas 8,2 (329), spinner 7,4 (156),
+labirinto 7,2 (210), violão 7,0 (174), catraca 5,6 (77), Newton
+4,4 (37), apertar 3,9 (51), dino 3,1 (90), zíper 2,6 (92),
+bolinha 2,5 (18). 15 suítes verdes (`tests/test_fgdraw.c` nova,
+compila com `src/fidget.c`), install idempotente, build do
+simulador OK. Screenshots
+`sim-fidgets-brancos-{menu,ziper,bolinha,apertar,spinner,dino,newton}-redonda.png`.
+Limites: toque com dedo, FPS/bateria e o teto de 12,5 fps nos
+fidgets só provam/julgam na placa pareada.

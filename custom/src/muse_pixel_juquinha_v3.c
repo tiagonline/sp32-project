@@ -164,6 +164,7 @@
 #include "jq_haptic.h"
 #include "jq_sky.h"
 #include "jq_ui.h"
+#include "jq_fgdraw.h"
 #include "jq_status.h"
 #include "jq_configs.h"
 #include "muse_settings.h"
@@ -1797,6 +1798,20 @@ static void face_update(uint32_t dt_ms) {
     s_blink = ph < 0.1f ? ph * 10.0f : ph < 0.2f ? (0.2f - ph) * 10.0f : 0.0f;
 }
 
+/* Fidgets brancos sobre AMOLED (Claude, 30/12/2026): lista de formas
+ * montada 1x por frame aqui; o desenho so le. Indice -1 = nao e fidget. */
+static jq_fgd_t s_fgd;
+static int fg_page_index(void) {
+    switch (s_page) {
+    case PAGE_BOLHA: return 0;     case PAGE_APERTAR: return 1;
+    case PAGE_SPINNER: return 2;   case PAGE_VIOLAO: return 3;
+    case PAGE_CATRACA: return 4;   case PAGE_BOLINHA: return 5;
+    case PAGE_LABIRINTO: return 6; case PAGE_ZIPER: return 7;
+    case PAGE_NEWTON: return 8;    case PAGE_BOLHAS: return 9;
+    case PAGE_DINO: return 10;     default: return -1;
+    }
+}
+
 void muse_pixel_render(const muse_pose_t *p) {
     ensure_init();
     cfg_refresh(); /* estado real das Configs (SDK) p/ desenho/sono */
@@ -2026,6 +2041,9 @@ void muse_pixel_render(const muse_pose_t *p) {
     }
     if (s_page != s_ui_page) { s_ui_page = s_page; s_ui_t0 = s_t; } /* entrada */
     face_update(dt_ms);
+    if (fg_page_index() >= 0) /* quadro dos fidgets; som/motor saem no proximo */
+        s_fg.pending_events |= jq_fgd_build(&s_fgd, fg_page_index(), &s_fg,
+                                            fg_now_ms(), s_t, dt_ms / 1000.0f);
     frame_prep(); /* hoist: desenho so le daqui (perf 29/12/2026) */
 }
 
@@ -4692,9 +4710,9 @@ static uint16_t fg_raw(int lx, int ly) {
 
 static int luma(uint16_t c) { return ((c >> 11) * 2 + ((c >> 5) & 63) + (c & 31) * 2) * 255 / 187; }
 
-/* Visual 8-bit colorido (v10): bloco 2x2 com o traco mais aceso,
- * tingido na cor do fidget; Apertar mostra o Juquinha de verdade. */
-static uint16_t fg_styled(int lx, int ly) {
+/* Visual 8-bit colorido (v10), substituido pelo branco AMOLED
+ * (30/12/2026); mantido como referencia, sem uso. */
+static uint16_t __attribute__((unused)) fg_styled(int lx, int ly) {
     static const uint8_t COR[10][3] = {
         { 120, 214, 255 }, { 255, 122, 160 }, { 255, 200, 90 }, { 160, 232, 120 },
         { 255, 160, 90 }, { 186, 160, 255 }, { 120, 232, 210 }, { 230, 230, 120 },
@@ -4726,8 +4744,15 @@ static uint16_t pixel_at(int lx, int ly, int hx, int hy) {
     if (s_page == PAGE_NAVEGACAO) return ui_nav_pixel(hx, hy);
     if (s_page == PAGE_CONFIGS) return ui_configs_pixel(hx, hy);
     if (s_page == PAGE_WIFI) return ui_wifi_pixel(hx, hy);
-    if (s_page >= PAGE_BOLHA && s_page <= PAGE_DINO && s_page != PAGE_MENU)
-        return fg_styled(lx, ly);
+    if (fg_page_index() >= 0) { /* fidgets: branco puro sobre preto AMOLED.
+                                   Cache local: este caminho e a amostragem
+                                   de celula; a faixa do scale tem o dela. */
+        jq_fgd_row_t cache;
+        jq_fgd_row_init(&cache);
+        int v = (int)(255.0f * jq_fgd_sample(&s_fgd, &cache, hx * 0.5f,
+                                             hy * 0.5f, hy) + 0.5f);
+        return rgb565(v, v, v);
+    }
     if (s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR) return game_pixel(lx, ly);
     if (care_scene_is_page(s_page)) return care_scene_pixel(lx, ly);
     if (s_page == PAGE_MENU) return ui_fidgets_pixel(lx, ly, hx, hy);
@@ -4884,6 +4909,7 @@ int juquinha_redraw_mode(void) {
             ? JQ_REDRAW_KIND_STATIC
         : s_page == PAGE_HOME || s_page == PAGE_NAVEGACAO
           || s_page == PAGE_MENU || s_page == PAGE_CUIDAR
+          || fg_page_index() >= 0 /* linha fina branca: parcial perde */
             ? JQ_REDRAW_KIND_ANIMATED : JQ_REDRAW_KIND_PARTIAL;
     unsigned sig = kind == JQ_REDRAW_KIND_STATIC ? cfg_signature() : 0;
     int bucket = (int)(s_t / 0.08f); /* teto de 12,5 fps */
@@ -4898,7 +4924,7 @@ int juquinha_redraw_mode(void) {
 }
 /* Compat com patch antigo do SDK: repinta inteira nas telas finas. */
 int juquinha_full_redraw(void) {
-    return s_page == PAGE_CONFIGS || s_page == PAGE_WIFI
+    return fg_page_index() >= 0 || s_page == PAGE_CONFIGS || s_page == PAGE_WIFI
         || s_page == PAGE_NAVEGACAO || s_page == PAGE_MENU
         || s_page == PAGE_CUIDAR || s_page == PAGE_HOME;
 }
@@ -4912,11 +4938,14 @@ void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int 
      * faixa: as 2 draw units do LVGL nao compartilham nada. Telas
      * em resolucao cheia (Menu/Configs/Wi-Fi/fidgets) seguem por
      * pixel, com ceu da LUT e botoes na caixa deles. */
-    int logico = size == 466 && s_page != PAGE_NAVEGACAO
+    int fidget = fg_page_index() >= 0;
+    int logico = size == 466 && !fidget && s_page != PAGE_NAVEGACAO
               && s_page != PAGE_CONFIGS && s_page != PAGE_WIFI
               && s_page != PAGE_MENU;
     uint16_t row[JQ_ART_W];
     int row_ly = -1;
+    jq_fgd_row_t fgd_cache; /* cache da faixa: draw units nao compartilham */
+    jq_fgd_row_init(&fgd_cache);
     for (int y = y0; y <= y1; y++, dst += stride_px) {
         int ly = y * JQ_ART_W / size;
         if (logico && ly != row_ly) {
@@ -4930,8 +4959,16 @@ void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int 
         for (int x = x0; x <= x1; x++) {
             int hx = x * 466 / size; if (hx > 465) hx = 465; if (hx < 0) hx = 0;
             int hy = y * 466 / size; if (hy > 465) hy = 465; if (hy < 0) hy = 0;
-            uint16_t base = logico ? row[x >> 1]
-                                   : pixel_at(x * JQ_ART_W / size, ly, hx, hy);
+            uint16_t base;
+            if (fidget && size == 466) { /* branco HD na resolucao real */
+                int v = (int)(255.0f * jq_fgd_sample(&s_fgd, &fgd_cache,
+                                                     hx * 0.5f, hy * 0.5f, hy)
+                              + 0.5f);
+                base = rgb565(v, v, v);
+            } else {
+                base = logico ? row[x >> 1]
+                              : pixel_at(x * JQ_ART_W / size, ly, hx, hy);
+            }
             dst[x - x0] = ui_layer(base, hx, hy);
         }
     }
