@@ -90,6 +90,18 @@ void jq_event(jq_state_t *st, jq_event_t ev, uint32_t dt_ms) {
         n->mood = clampi(n->mood + 10, -100, 100);
         set_transient(st, JQ_EMO_HAPPY, 5000);
         break;
+    case JQ_EV_BITE:
+        /* Evento separado do JQ_EV_FEED (+45, compatibilidade): a cena
+         * Comer paga +11 por bocada arrastada, 4 bocadas por refeicao. */
+        n->satiety = clampi(n->satiety + 11, 0, 100);
+        n->mood = clampi(n->mood + 3, -100, 100);
+        set_transient(st, JQ_EMO_HAPPY, 2500);
+        break;
+    case JQ_EV_BELLYACHE:
+        n->health = clampi(n->health - 10, 0, 100);
+        n->mood = clampi(n->mood - 12, -100, 100);
+        set_transient(st, JQ_EMO_CRYING, 4000);
+        break;
     case JQ_EV_PLAY:
         n->affection = clampi(n->affection + 8, 0, 100);
         n->energy = clampi(n->energy - 6, 0, 100);

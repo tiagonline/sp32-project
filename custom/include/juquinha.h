@@ -59,7 +59,9 @@ typedef enum {
     JQ_EV_BATH,          /* banho */
     JQ_EV_STUDY,         /* estudar junto */
     JQ_EV_MEDICINE,      /* cuidar da saude */
-    JQ_EV_SLEEP          /* apaga/acende a luz pra dormir */
+    JQ_EV_SLEEP,         /* apaga/acende a luz pra dormir */
+    JQ_EV_BITE,          /* uma bocada da cena Comer: satiety +11 */
+    JQ_EV_BELLYACHE      /* insistiu cheio: saude -10 */
 } jq_event_t;
 
 /* Necessidades 0..100 (100 = satisfeito). */

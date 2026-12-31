@@ -1,12 +1,22 @@
-# sp32-project — Juquinha na Pokébola (firmware ESP32-S3)
+# sp32-project — Juquinha Gadget / Caramelo Virtual (firmware ESP32-S3)
 
-Firmware customizado do Juquinha (assistente IA + bichinho virtual +
-fidgets 8-bit coloridos no preto) sobre o **SDK oficial Muse Gadgets
-da Meta** (`meta/muse-gadget-sdk`, Apache-2.0), para a placa
-Waveshare ESP32-S3-Touch-AMOLED-1.75 (tela redonda AMOLED 466×466).
-Desenvolvimento e validação no simulador desktop do SDK; o firmware
-próprio ainda não é um arquivo gravável — a gravação na placa usa o
-gravador oficial do SDK.
+Firmware customizado do **Juquinha**: agente pessoal de IA **e**
+bichinho virtual, os dois juntos — é o coração do projeto. O software
+se chama **Caramelo Virtual** (batizado em 29/12/2026; o aparelho
+continua Juquinha), sobre o **SDK oficial Muse Gadgets da Meta**
+(`meta/muse-gadget-sdk`, Apache-2.0), para a placa Waveshare
+ESP32-S3-Touch-AMOLED-1.75 (tela redonda AMOLED 466×466).
+
+**Estado (30/12/2026):** hardware comprado em 29/12 (placa, microSD
+32 GB, conectores, módulo de vibração), entrega estimada
+10–16/01/2027; case TamaPoke Clean vermelha e branca impressa.
+Desenvolvimento e validação no simulador desktop do SDK, com
+**16 suítes de teste verdes**; o firmware próprio ainda não é um
+arquivo gravável — primeiro grava-se o firmware oficial pelo gravador
+do SDK, pareia, e só então o nosso pelo mesmo USB-C. Movimento real
+(inclinar/chacoalhar), som, vibração, bateria e fluidez só provam na
+placa. Série de vídeos "Caramelo Virtual" no Instagram
+@virtualcaramelo, capítulo a capítulo.
 
 ## Hardware
 
@@ -14,10 +24,16 @@ gravador oficial do SDK.
   ESP32-S3, 16 MB flash, 8 MB PSRAM octal, AMOLED redonda 466×466 touch,
   microfones duplos, alto-falante, **slot microSD/TF**, conector de bateria
   MX1.25 3,7 V. (A 1.75C de alumínio é outra placa: 32 MB flash, sem SD.)
-- Bateria LiPo 3,7 V 500 mAh (conferir conector MX1.25 e polaridade antes
-  de plugar) e microSD 32 GB U1 (FAT32; evitar 64/128 GB exFAT).
-- Cases impressas em 3D: Pokébola de mesa (base, tomada) e case
-  pequena com bateria pra andar. Placa única, encaixe fácil.
+- microSD 32 GB comprado junto (FAT32; evitar 64/128 GB exFAT).
+- Bateria LiPo 102540 3,7 V: compra deixada pra perto da chegada da
+  placa; conferir proteção, conector e polaridade (foto da ligação)
+  antes de plugar.
+- Case **TamaPoke Clean** (MakerWorld 3483412) vermelha e branca,
+  impressa, com vão pra bateria 102540. Problema aberto: montada, só
+  o botão PWR fica acessível — sem acesso mostrado pro BOOT nem pro
+  USB-C; decisão entre ajustar a case, remapear ou imprimir outra.
+- Módulo de vibração comprado: o motorzinho provavelmente sai da
+  plaquinha pra caber, ligado com transistor, nunca direto no pino.
 
 ## Base: o que o SDK oficial já dá (verificado no código, 24/12/2026)
 
@@ -246,7 +262,7 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     hardware; animação de apertar quase não aparece no fluxo
     normal porque a navegação já acontece no toque pra baixo.
 21. **Menu 5 bolinhas + Configs (29/12/2026, desenho aprovado
-    pelo Ti, sem commit — screenshots pra ele julgar)**: Menu com
+    pelo Ti)**: Menu com
     5 bolinhas do mesmo tamanho alinhadas 3+2 (Agenda, Luzes,
     Clima, Fidgets, Configs com engrenagem cinza suave), ícones
     sem mudar e voltar em bolinha separada embaixo. Tela Configs
@@ -275,7 +291,7 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     são os do stub (tempo 2 min, brilho 75, volume 60).
 
 22. **Toque leve no BOOT apaga/acorda (29/12/2026, pedido do
-    Ti, sem commit)**: igual celular, sem quebrar o push-to-talk —
+    Ti)**: igual celular, sem quebrar o push-to-talk —
     apertar e soltar o BOOT em menos de 250 ms entra na tela de
     sono econômico em tela calma (Home/Menu/Configs e subpáginas
     Agenda/Luzes/Clima/Cuidar/Wi-Fi) e acorda pra Home dormindo
@@ -289,8 +305,7 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     asserts em `test_status.c` (14 suítes verdes). Sem mudança
     visual (reaproveita `custom/sim-sono-bateria-redonda.png`).
     Limite: tecla, painel e tempos reais só provam na placa.
-23. **Ajustes das Configs do Claude (29/12/2026, sem commit —
-    screenshots pro Ti julgar)**: rolar a lista por cima da barra
+23. **Ajustes das Configs do Claude (29/12/2026)**: rolar a lista por cima da barra
     de brilho/volume não muda mais o valor (gesto só vira deslize
     com movimento horizontal claro na metade da barra; toque
     parado continua valendo), rótulos em maiúsculas alinhados sem
@@ -308,8 +323,7 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     `custom/sim-configs-ajustes-{topo,rolada,wifi}-redonda.png`.
     Limites: gesto/toque duplo de verdade e custo do redesenho
     total (FPS/bateria) só provam na placa.
-24. **Performance (29/12/2026, sem commit — prints/números pro Ti
-    julgar)**: grade lógica 233×233 calculada uma vez por linha e
+24. **Performance (29/12/2026)**: grade lógica 233×233 calculada uma vez por linha e
     ampliada 2× (botões suaves em 466 na caixa deles), redesenho
     sob demanda (Configs/Wi-Fi parados pulam o frame por
     assinatura; Home/Menu/Cuidar inteiros no teto de 12,5 fps) e
@@ -319,8 +333,7 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     desktop frame completo: Home 52,3→4,9 ms, Home chuva
     71,5→13,0 ms, Menu 55,1→22,1 ms, Configs 47,4→19,4 ms.
     Detalhe em `custom/README.md`; FPS/bateria reais só na placa.
-25. **Fidgets brancos sobre AMOLED (30/12/2026, Claude parceiro,
-    sem commit — prints pro Ti julgar)**: os 11 fidgets em traço
+25. **Fidgets brancos sobre AMOLED (30/12/2026, Claude parceiro)**: os 11 fidgets em traço
     branco alta definição sobre preto puro, direção pedida pelo
     Ti, física/gestos/sons/vibração intactos. Lista de formas
     (`jq_fgdraw.h`) montada 1× por frame a partir da física e
@@ -357,7 +370,7 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     `docs/roteiro-de-teste.md`).
 
 27. **Vazamentos de energia corrigidos (30/12/2026, auditoria
-    pedida pelo Ti, sem commit)**: (1) IMU não fica mais ligado
+    pedida pelo Ti)**: (1) IMU não fica mais ligado
     no escuro — hook `JUQUINHA_SLEEP_HOOK` no
     `muse_state_set_asleep` desliga o QMI8658 quando o SDK
     dorme com Bolinha/Labirinto abertos (o render para e não
@@ -380,6 +393,22 @@ falhou por rede, baixar de novo quando for compilar pra pegar o atual).
     Sem mudança visual no simulador; na placa, SONO/AOD viram
     painel apagado de verdade — sono/painel/IMU reais só
     provam no hardware.
+
+28. **Motor e bichos + Dino Bracinho (29/12/2026, planejado)**:
+    separar o motor (igual pra todos) da ficha de cada bicho, em
+    8 etapas marcáveis — plano em `docs/plano-motor-e-bichos.md`.
+    Juquinha é o primeiro bicho da base; o segundo, de prova, é o
+    **Dino Bracinho** (T-rex verde clássico, mockup 8-bit aprovado),
+    porque o Tonho vai adorar. Ainda não implementado.
+
+29. **Features futuras registradas (30/12/2026, sem implementar)**:
+    *levantar pra acordar a tela* (o sensor de movimento vigiando em
+    modo econômico com a tela dormindo; custo de bateria a medir) e
+    *abrir coisas no PC e no tablet por voz* (pedir falado e o
+    Juquinha abrir YouTube no tablet ou o mesmo vídeo no Chrome do
+    computador — descobrir o caminho: o pedido sai do gadget, chega
+    no agente e ele executa nos aparelhos, sem servidor de IA
+    próprio).
 
 ## Como compilar e gravar (resumo; detalhe em docs/instalacao.md)
 

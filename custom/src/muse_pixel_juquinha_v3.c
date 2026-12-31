@@ -80,6 +80,14 @@
  * (JQ_SND_NHAC pelo mesmo hook dos fidgets).
  *   JQ_SIM_PAGE=comer|banho|saude|dormir
  *   JQ_SIM_FOOD=torta|jabuticaba|bolo|melancia|sanduiche|coxinha
+ * Comer interativo (30/12/2026, mockup aprovado no conceito): 3
+ * pratos rodiziando entre as 6 comidas, arrastar ate a boca (olhos
+ * seguem, alvo dourado), +11 por bocada (JQ_EV_BITE; JQ_EV_FEED
+ * intacto), recusa acima de 90, dor de barriga ao insistir (-10),
+ * favorito do dia, cafe/janta, puto fazendo charme e anti-farm ate
+ * a fome voltar (jq_care_scenes.h). Cena em redesenho animado.
+ *   JQ_SIM_COMER=parado|arrastando|mordendo|satisfeito|recusa|dor|
+ *                cafe|janta|puto (estado forcado p/ screenshot)
  * Balao de resposta (v9): legenda real do Muse vira balao de fala.
  * Fidgets v10 (27/12/2026): visual 8-bit colorido (bloco 2x2 tingido
  * por fidget), menu direto (ultimo item VOLTAR), aba de
@@ -232,6 +240,9 @@ static jq_quiz_t s_quiz;
 static jq_care_scene_t s_care_scene;
 static float s_care_scene_start;
 static int s_last_food = -1; /* ultima comida servida (rodizio) */
+static int s_last_trio[3] = { -1, -1, -1 }; /* sequencia anterior */
+static jq_comer_meal_t s_meal; /* anti-farm da refeicao (sessao) */
+void juquinha_vibrate(int ms); /* definicao fraca mais abaixo */
 static int care_scene_is_page(int page);
 void juquinha_fidget_sound_pcm(const int16_t *pcm, int frames,
                                int sample_rate); /* hook fraco abaixo */
@@ -965,13 +976,26 @@ static void care_scene_open(int i) {
         JQ_CARE_SCENE_COMER, JQ_CARE_SCENE_BANHO, JQ_CARE_SCENE_COMER,
         JQ_CARE_SCENE_COMER, JQ_CARE_SCENE_SAUDE, JQ_CARE_SCENE_DORMIR };
     if (KIND[i] == JQ_CARE_SCENE_COMER) {
-        /* cardapio: 1a entrada da sessao e a torta; depois sorteia
-         * sem repetir a anterior */
-        jq_food_t food = s_last_food < 0 ? JQ_FOOD_TORTA
-            : jq_food_pick((uint32_t)time(NULL) ^ fg_now_ms()
-                           ^ (uint32_t)(s_t * 1000.0f), s_last_food);
-        s_last_food = (int)food;
-        jq_care_scene_start_food(&s_care_scene, KIND[i], food);
+        /* 3 pratos rodiziando sem repetir a sequencia; favorito
+         * deterministico pela data; periodo pela hora; puto faz
+         * charme. Anti-farm: bocadas parciais retomam e refeicao
+         * paga so libera quando a fome voltar (sem relogio). */
+        jq_comer_meal_update(&s_meal, s_jq.needs.satiety);
+        jq_food_t trio[3];
+        jq_food_trio_pick((uint32_t)time(NULL) ^ fg_now_ms()
+                          ^ (uint32_t)(s_t * 1000.0f),
+                          s_last_trio, trio);
+        for (int k = 0; k < 3; k++) s_last_trio[k] = (int)trio[k];
+        s_last_food = (int)trio[1];
+        uint32_t day_seed = s_year
+            ? (uint32_t)(s_year * 10000 + s_month * 100 + s_day)
+            : (uint32_t)(time(NULL) / 86400);
+        jq_care_scene_start_comer(
+            &s_care_scene, trio, jq_food_favorite(day_seed),
+            jq_comer_period(s_hour),
+            s_jq.emotion == JQ_EMO_ANGRY || s_jq.needs.mood <= -50,
+            s_meal.bites,
+            jq_comer_meal_blocked(&s_meal, s_jq.needs.satiety));
     } else {
         jq_care_scene_start(&s_care_scene, KIND[i]);
     }
@@ -991,8 +1015,25 @@ static void care_play_sound(jq_fidget_sound_t snd) {
     if (n > 0) juquinha_fidget_sound_pcm(buf, n, 16000);
 }
 static void care_scene_apply(int act) {
-    if (act & JQ_CARE_ACT_BITE) care_play_sound(JQ_SND_NHAC);
-    if (act & JQ_CARE_ACT_REWARD) {
+    if (act & JQ_CARE_ACT_BITE) {
+        care_play_sound(JQ_SND_NHAC);
+        if (s_cfg_haptics) juquinha_vibrate(45); /* vibracao leve */
+        if (s_care_scene.kind == JQ_CARE_SCENE_COMER) {
+            /* +11 por bocada, evento separado: JQ_EV_FEED (+45)
+             * nao entra na cena e segue intacto pra compat. */
+            jq_event(&s_jq, JQ_EV_BITE, 0);
+            jq_comer_meal_bite(&s_meal, s_jq.needs.satiety);
+            s_fx = 0; s_fx_start = s_t;
+            pet_save();
+        }
+    }
+    if (act & JQ_CARE_ACT_BELLYACHE) {
+        jq_event(&s_jq, JQ_EV_BELLYACHE, 0); /* saude -10 */
+        if (s_cfg_haptics) juquinha_vibrate(100);
+        pet_save();
+    }
+    if ((act & JQ_CARE_ACT_REWARD)
+        && s_care_scene.kind != JQ_CARE_SCENE_COMER) {
         static const int CARE_I[4] = { 0, 1, 4, 5 };
         int i = CARE_I[s_care_scene.kind];
         jq_event(&s_jq, CARE[i].ev, 0);
@@ -1188,17 +1229,75 @@ static void ensure_init(void) {
             jq_care_scene_start(&s_care_scene, kind);
             s_care_scene_start = 0.0f;
             if (kind == JQ_CARE_SCENE_COMER) {
-                /* torta no meio da bocada (ou JQ_SIM_FOOD=<comida>) */
+                /* Estado forcado p/ screenshot (JQ_SIM_COMER); sem
+                 * ele, torta no meio da bocada como antes. */
+                static const jq_food_t TRIO_A[3] = {
+                    JQ_FOOD_TORTA, JQ_FOOD_JABUTICABA, JQ_FOOD_COXINHA };
+                static const jq_food_t TRIO_B[3] = {
+                    JQ_FOOD_BOLO, JQ_FOOD_MELANCIA, JQ_FOOD_SANDUICHE };
+                static const jq_food_t TRIO_C[3] = {
+                    JQ_FOOD_SANDUICHE, JQ_FOOD_JABUTICABA,
+                    JQ_FOOD_MELANCIA };
+                const char *cm = getenv("JQ_SIM_COMER");
+                s_jq.needs.satiety = 55;
+                jq_care_scene_start_comer(&s_care_scene, TRIO_A,
+                                          JQ_FOOD_TORTA, JQ_COMER_NORMAL,
+                                          0, 0, 0);
+                if (!cm || !strcmp(cm, "mordendo")) {
+                    s_care_scene.food = JQ_FOOD_TORTA;
+                    s_care_scene.progress = 2;
+                    s_care_scene.bite_ms = 380; /* cabeca abaixada */
+                } else if (!strcmp(cm, "arrastando")) {
+                    jq_care_comer_press(&s_care_scene,
+                                        jq_comer_plate_x(0),
+                                        JQ_COMER_PLATE_Y);
+                    jq_care_comer_move(&s_care_scene, 86, 148);
+                } else if (!strcmp(cm, "satisfeito")) {
+                    s_jq.needs.satiety = 84;
+                    jq_care_scene_start_comer(&s_care_scene, TRIO_A,
+                                              JQ_FOOD_TORTA,
+                                              JQ_COMER_NORMAL, 0, 4, 1);
+                } else if (!strcmp(cm, "recusa")) {
+                    s_jq.needs.satiety = 95;
+                    jq_care_comer_press(&s_care_scene,
+                                        jq_comer_plate_x(2),
+                                        JQ_COMER_PLATE_Y);
+                    jq_care_comer_move(&s_care_scene, 154, 140);
+                    s_care_scene.refused_once = 1;
+                    s_care_scene.refuse_ms = 200;
+                } else if (!strcmp(cm, "dor")) {
+                    s_jq.needs.satiety = 95;
+                    s_jq.needs.health = 80;
+                    s_care_scene.refused_once = 1;
+                    s_care_scene.belly_ms = 300;
+                    s_care_scene.done = 1;
+                } else if (!strcmp(cm, "cafe")) {
+                    jq_care_scene_start_comer(&s_care_scene, TRIO_B,
+                                              JQ_FOOD_BOLO, JQ_COMER_CAFE,
+                                              0, 0, 0);
+                } else if (!strcmp(cm, "janta")) {
+                    jq_care_scene_start_comer(&s_care_scene, TRIO_C,
+                                              JQ_FOOD_MELANCIA,
+                                              JQ_COMER_JANTA, 0, 0, 0);
+                } else if (!strcmp(cm, "puto")) {
+                    jq_care_scene_start_comer(&s_care_scene, TRIO_A,
+                                              JQ_FOOD_BOLO, JQ_COMER_NORMAL,
+                                              1, 0, 0);
+                    s_care_scene.charme_done = 1;
+                    s_care_scene.refuse_ms = 200;
+                } /* parado: trio A, favorito torta, sem arrastar */
                 const char *fd = getenv("JQ_SIM_FOOD");
                 static const char *const FOOD_ENV[JQ_FOOD_COUNT] = {
                     "torta", "jabuticaba", "bolo",
                     "melancia", "sanduiche", "coxinha" };
                 for (int i = 0; fd && i < JQ_FOOD_COUNT; i++)
-                    if (!strcmp(fd, FOOD_ENV[i]))
+                    if (!strcmp(fd, FOOD_ENV[i])) {
                         s_care_scene.food = (jq_food_t)i;
+                        s_care_scene.plates[1] = (jq_food_t)i;
+                    }
                 s_last_food = (int)s_care_scene.food;
-                s_care_scene.progress = 2;
-                s_care_scene.bite_ms = 380; /* cabeca abaixada, migalha */
+                for (int k = 0; k < 3; k++)
+                    s_last_trio[k] = (int)s_care_scene.plates[k];
             }
             if (kind == JQ_CARE_SCENE_BANHO) {
                 s_care_scene.progress = 65;
@@ -1650,14 +1749,29 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
             }
             return;
         }
-        if (phase == 0) { /* comer / saude */
-            int zone = s_page == PAGE_COMER
-                ? in_circle(lx, ly, 116, 172, 56) || in_circle(lx, ly, 116, 116, 60)
-                : in_circle(lx, ly, 166, 150, 42) || in_circle(lx, ly, 104, 116, 62);
-            /* bocada em andamento: espera mastigar (sem spam) */
-            int mastigando = s_page == PAGE_COMER && !s_care_scene.done
+        if (s_page == PAGE_COMER) {
+            /* Arrastar o prato ate a boca; so os 3 pratos (e o
+             * voltar) respondem. Bocada em andamento espera
+             * mastigar; concluida/dor, toque volta pra Cuidar. */
+            int mastigando = !s_care_scene.done
                 && s_care_scene.bite_ms >= 0 && s_care_scene.bite_ms < 300;
-            if (!mastigando && (s_care_scene.done || zone))
+            if (phase == 0) {
+                if (s_care_scene.done)
+                    care_scene_apply(jq_care_scene_tap(&s_care_scene));
+                else if (!mastigando)
+                    jq_care_comer_press(&s_care_scene, lx, ly);
+            } else if (phase == 1) {
+                jq_care_comer_move(&s_care_scene, lx, ly);
+            } else if (phase == 2 && s_care_scene.drag_slot >= 0) {
+                care_scene_apply(jq_care_comer_release(
+                    &s_care_scene, lx, ly, s_jq.needs.satiety));
+            }
+            return;
+        }
+        if (phase == 0) { /* saude */
+            int zone = in_circle(lx, ly, 166, 150, 42)
+                    || in_circle(lx, ly, 104, 116, 62);
+            if (s_care_scene.done || zone)
                 care_scene_apply(jq_care_scene_tap(&s_care_scene));
         }
         return;
@@ -1795,6 +1909,26 @@ static void face_update(uint32_t dt_ms) {
     }
     if (s_page == PAGE_COMER) { /* efeito de comer no rosto */
         float ph = jq_care_bite_phase(&s_care_scene);
+        if (s_care_scene.belly_ms >= 0) { /* dor de barriga */
+            s_face.happy = 0.0f; s_face.brow = 1.0f;
+            s_face.curve = -1.0f; s_face.mouth = 0.45f;
+            s_face.blush = 0.0f;
+        } else if (s_care_scene.refuse_ms >= 0) {
+            /* recusa/charme: vira a cara, olho de birra */
+            s_face.happy = 0.0f; s_face.open = 0.45f;
+            s_face.brow = -0.8f; s_face.curve = -0.8f;
+            s_face.mouth = 0.0f; s_face.gaze_x = 1.0f;
+            s_face.gaze_y = s_care_scene.angry_charme ? -1.0f : 0.0f;
+            s_face.blush = s_care_scene.angry_charme ? 1.0f : 0.2f;
+        } else if (s_care_scene.drag_slot >= 0) {
+            /* olhos seguem a comida arrastada */
+            float gx = (s_care_scene.drag_x - JQ_COMER_MOUTH_X) / 55.0f;
+            float gy = (s_care_scene.drag_y - JQ_COMER_MOUTH_Y) / 55.0f;
+            s_face.gaze_x = gx < -1.0f ? -1.0f : gx > 1.0f ? 1.0f : gx;
+            s_face.gaze_y = gy < -1.0f ? -1.0f : gy > 1.0f ? 1.0f : gy;
+            s_face.open = 1.0f; s_face.happy = 0.0f;
+            s_face.mouth = 0.35f;
+        }
         if (ph >= 0.0f) {
             /* boca abre na descida, mastiga nhac-nhac na volta */
             s_face.mouth = ph < 0.35f ? 0.35f + 1.8f * ph
@@ -2187,6 +2321,11 @@ void muse_pixel_render(const muse_pose_t *p) {
         if (care_scene_is_page(s_page)) /* expressao da cena */
             s_dog = s_page == PAGE_DORMIR ? D_SONO
                   : s_page == PAGE_SAUDE && s_care_scene.done ? D_SARCASTICO
+                  : s_page == PAGE_COMER
+                        && (s_care_scene.belly_ms >= 0
+                            || s_care_scene.refuse_ms >= 0) ? D_PUTO
+                  : s_page == PAGE_COMER && s_care_scene.drag_slot >= 0
+                        ? D_OUVINDO /* orelha em pe seguindo a comida */
                   : s_page == PAGE_COMER && !s_care_scene.done ? D_FOME
                   : D_FELIZ;
     }
@@ -4170,9 +4309,8 @@ static uint16_t food_crumb(jq_food_t f) {
     return rgb565(C[f][0], C[f][1], C[f][2]);
 }
 /* Pinta a comida (com prato) em (lx,ly); 0 = nao pinta aqui. */
-static int food_pixel(int lx, int ly, uint16_t *out) {
-    jq_food_t f = s_care_scene.food;
-    int bites = s_care_scene.progress;
+static int food_pixel_food(jq_food_t f, int bites, int lx, int ly,
+                           uint16_t *out) {
     for (int i = 0; i < bites && i < JQ_CARE_COMER_BOCADAS; i++) {
         const int *b = FOOD_BITE[f][i];
         if (b[2] && in_circle(lx, ly, b[0], b[1], b[2])) return 0;
@@ -4290,6 +4428,22 @@ static int food_pixel(int lx, int ly, uint16_t *out) {
     }
 }
 
+static int food_pixel(int lx, int ly, uint16_t *out) {
+    return food_pixel_food(s_care_scene.food, s_care_scene.progress,
+                           lx, ly, out);
+}
+/* Comida em miniatura centrada em (cx,cy): reaproveita a arte
+ * grande amostrando a grade canonica (centro 116,172) com escala
+ * inv (2 = metade do tamanho, nos pratos; 3/2 arrastando). */
+static int food_mini_pixel(jq_food_t f, int bites, int cx, int cy,
+                           int inv_num, int inv_den, int lx, int ly,
+                           uint16_t *out) {
+    int kx = 116 + (lx - cx) * inv_num / inv_den;
+    int ky = 172 + (ly - cy) * inv_num / inv_den;
+    if (kx < 58 || kx > 174 || ky < 124 || ky > 212) return 0;
+    return food_pixel_food(f, bites, kx, ky, out);
+}
+
 static uint16_t care_scene_pixel(int lx, int ly) {
     const uint16_t WHITE = rgb565(255, 248, 235), DARK = rgb565(52, 44, 58),
                    GOLD = rgb565(255, 226, 140);
@@ -4308,16 +4462,23 @@ static uint16_t care_scene_pixel(int lx, int ly) {
     const char *title = s_page == PAGE_COMER ? "COMER"
                       : s_page == PAGE_BANHO ? "BANHO"
                       : s_page == PAGE_SAUDE ? "SAUDE" : "BOA NOITE";
-    static const char *const FOOD_HINT[JQ_FOOD_COUNT] = {
-        "TOQUE NA TORTA", "TOQUE NA TIGELA", "TOQUE NO BOLO",
-        "TOQUE NA MELANCIA", "TOQUE NO SANDUICHE", "TOQUE NA COXINHA" };
-    const char *hint = s_care_scene.done
-        ? (s_page == PAGE_COMER ? "NHAC NHAC" : s_page == PAGE_BANHO
+    const char *hint = s_page == PAGE_COMER
+        ? (s_care_scene.belly_ms >= 0 ? "AI! -10 SAUDE"
+           : s_care_scene.refuse_ms >= 0
+                 ? (s_care_scene.angry_charme && s_care_scene.charme_done
+                        && s_jq.needs.satiety <= JQ_COMER_FULL_ABOVE
+                        ? "HMPH.." : "CHEIO! INSISTE: -10")
+           : s_care_scene.done ? "BARRIGUINHA CHEIA"
+           : s_care_scene.drag_slot >= 0 ? "SOLTA NA BOCA"
+           : s_care_scene.angry_charme && !s_care_scene.charme_done
+                 ? "HMPH.."
+                 : "ARRASTA ATE A BOCA")
+        : s_care_scene.done
+        ? (s_page == PAGE_BANHO
            ? (s_care_scene.rinse_ms >= 0
               && s_care_scene.rinse_ms < JQ_BATH_RINSE_MS
               ? "ENXAGUANDO" : "CHEIROSO")
            : "ECA REMEDIO")
-        : s_page == PAGE_COMER ? FOOD_HINT[s_care_scene.food]
         : s_page == PAGE_BANHO ? "ESFREGA COM A ESCOVA"
         : s_page == PAGE_SAUDE ? "TOQUE NO REMEDIO"
         : "TOQUE PRA ACORDAR";
@@ -4327,27 +4488,184 @@ static uint16_t care_scene_pixel(int lx, int ly) {
         && scene_text("TOQUE PRA VOLTAR", 116, 56, 1, lx, ly, &out)) return out;
 
     if (s_page == PAGE_COMER) {
-        for (int i = 0; i < JQ_CARE_COMER_BOCADAS; i++) /* bocadinhas */
-            if (in_circle(lx, ly, 90 + i * 18, 62, 6))
-                return i < s_care_scene.progress ? GOLD : DARK;
-        /* efeito de comer: cabeca abaixa pra comida e volta */
+        /* periodo: cafe doura a cozinha, janta esfria/escurece */
+        if (s_care_scene.period == JQ_COMER_CAFE)
+            px = blend565(px, rgb565(255, 190, 90), 16);
+        else if (s_care_scene.period == JQ_COMER_JANTA)
+            px = blend565(dim565(px, 72), rgb565(40, 60, 120), 22);
         float ph = jq_care_bite_phase(&s_care_scene);
         int dip = ph >= 0.0f ? (int)(11.0f * sinf(3.14159f * ph)) : 0;
-        if (scene_dog(lx, ly, 62, 64 + dip, 108, &out)) px = out;
+        int belly = s_care_scene.belly_ms >= 0;
+        int refusing = s_care_scene.refuse_ms >= 0;
+        /* vira a cara na recusa; encolhe na dor de barriga */
+        int dog_dx = 68 + (refusing ? -12 : 0);
+        int dog_dy = 78 + dip + (belly ? 6 : 0);
+        if (scene_dog(lx, ly, dog_dx, dog_dy, 96, &out))
+            px = belly ? blend565(out, rgb565(120, 200, 110), 32) : out;
+        if (belly) { /* olhos ><, suor e ronco na barriga */
+            for (int side = 0; side < 2; side++) {
+                int ex = dog_dx + (side ? 63 : 31), ey = dog_dy + 37;
+                if (fg_seg(lx, ly, ex - 6, ey - 6, ex + 6, ey + 6, 2.4f) > 0.25f
+                    || fg_seg(lx, ly, ex - 6, ey + 6, ex + 6, ey - 6, 2.4f) > 0.25f)
+                    px = rgb565(40, 22, 26);
+                int sx = dog_dx + (side ? 80 : 14);
+                int sy = dog_dy + 24 + (int)(fmodf(s_t * 26.0f + side * 9, 18.0f));
+                if (in_circle(lx, ly, sx, sy, 3)) px = rgb565(140, 215, 252);
+            }
+            for (int i = 0; i < 3; i++) /* raios do ronco */
+                if (fg_ring(lx, ly, 116, 158, 10 + i * 7, 1.4f) > 0.25f
+                    && ly > 150)
+                    px = rgb565(240, 120, 90);
+        }
         if (ph > 0.3f) { /* bochecha estufada mastigando */
             int puff = 9 + (int)(3.0f * fabsf(sinf((ph - 0.3f) * 22.0f)));
             for (int side = 0; side < 2; side++) {
-                int cx = side ? 146 : 86, cy = 130 + dip;
+                int cx = side ? 142 : 90, cy = 136 + dip;
                 if (fg_ellipse_n(lx, ly, cx, cy, puff, 8) <= 1.0f)
                     px = rgb565(252, 238, 214);
                 if (fg_ellipse_n(lx, ly, cx, cy, puff / 2, 4) <= 1.0f)
                     px = rgb565(255, 150, 150);
             }
         }
-        if (in_rrect(lx, ly, 40, 170, 192, 206, 12)) /* toalha xadrez */
+        /* bocadinhas + barra de saciedade sem numero (cor + risco
+         * branco no 90), por cima do topo da cena */
+        for (int i = 0; i < JQ_CARE_COMER_BOCADAS; i++)
+            if (in_circle(lx, ly, 90 + i * 18, 62, 6))
+                px = i < s_care_scene.progress ? GOLD : DARK;
+        if (lx >= 76 && lx <= 156 && ly >= 71 && ly <= 76) {
+            int sat = s_jq.needs.satiety;
+            if (sat < 0) sat = 0;
+            if (sat > 100) sat = 100;
+            px = lx - 76 <= 80 * sat / 100
+                     ? (sat > JQ_COMER_FULL_ABOVE ? rgb565(232, 70, 70)
+                        : sat > 70 ? rgb565(245, 180, 70)
+                                   : rgb565(110, 205, 110))
+                     : DARK;
+            if (lx == 76 + 80 * 90 / 100) px = WHITE; /* risco no 90 */
+        }
+        if (in_rrect(lx, ly, 24, 168, 208, 208, 12)) /* toalha xadrez */
             px = ((lx / 13 + ly / 13) & 1) ? rgb565(226, 84, 84)
                                            : rgb565(255, 240, 220);
-        if (food_pixel(lx, ly, &out)) px = out;
+        /* tigela azul na frente dele, no centro da mesa */
+        {
+            float bowl = fg_ellipse_n(lx, ly, 116, 166, 34, 11);
+            if (bowl <= 1.0f)
+                px = bowl > 0.8f ? rgb565(64, 120, 190)
+                                  : rgb565(120, 180, 235);
+            if (fg_ellipse_n(lx, ly, 116, 162, 30, 7) <= 1.0f)
+                px = rgb565(150, 200, 245);
+        }
+        if (s_care_scene.period == JQ_COMER_CAFE) {
+            /* canequinha soltando vapor, a esquerda da tigela */
+            if (in_rrect(lx, ly, 30, 146, 46, 162, 3))
+                px = rgb565(226, 84, 84);
+            if (fg_ring(lx, ly, 49, 154, 5, 1.8f) > 0.25f && lx >= 46)
+                px = rgb565(226, 84, 84);
+            if (lx >= 32 && lx <= 44 && ly >= 146 && ly <= 149)
+                px = rgb565(90, 55, 35); /* cafe */
+            for (int i = 0; i < 2; i++) {
+                int cx = 35 + i * 7
+                       + (int)(2.0f * sinf(s_t * 3.0f + ly * 0.4f + i * 2.0f));
+                if (ly >= 128 && ly < 145 && lx >= cx - 1 && lx <= cx + 1)
+                    px = rgb565(255, 252, 245);
+            }
+        }
+        if (s_care_scene.period == JQ_COMER_JANTA) {
+            /* lua e estrelas na janela da cozinha */
+            if (in_circle(lx, ly, 204, 50, 10)) px = rgb565(245, 240, 200);
+            if (in_circle(lx, ly, 210, 46, 9))
+                px = blend565(px, rgb565(30, 40, 90), 55);
+            static const int STAR[5][2] = { {184,40},{192,58},{214,70},
+                                            {186,76},{208,86} };
+            for (int i = 0; i < 5; i++)
+                if (in_circle(lx, ly, STAR[i][0], STAR[i][1], 1))
+                    px = WHITE;
+        }
+        /* alvo dourado tracejado na boca enquanto arrasta */
+        if (s_care_scene.drag_slot >= 0) {
+            float ring = fg_ring(lx, ly, JQ_COMER_MOUTH_X,
+                                 JQ_COMER_MOUTH_Y, 30, 2.0f);
+            int dx = lx - JQ_COMER_MOUTH_X, dy = ly - JQ_COMER_MOUTH_Y;
+            if (ring > 0.25f && ((dx + dy) / 7) % 2 == 0)
+                px = rgb565(255, 200, 70);
+        }
+        /* os 3 pratos embaixo (favorito com aro dourado + estrela;
+         * origem do arrasto vira contorno tracejado; concluido
+         * esmaece) */
+        static const char *const SHORT[JQ_FOOD_COUNT] = {
+            "TORTA", "JABUTICABA", "BOLO",
+            "MELANCIA", "SANDUICHE", "COXINHA" };
+        for (int i = 0; i < JQ_COMER_PLATES; i++) {
+            int cx = jq_comer_plate_x(i), cy = JQ_COMER_PLATE_Y;
+            if (s_care_scene.wiggle_slot == i && s_care_scene.wiggle_ms >= 0)
+                cx += (int)(4.0f * sinf(s_care_scene.wiggle_ms * 0.05f)
+                            * (1.0f - s_care_scene.wiggle_ms
+                                          / (float)JQ_COMER_WIGGLE_MS));
+            if (s_care_scene.plates[i] == s_care_scene.favorite
+                && !s_care_scene.done) {
+                float aro = fg_ellipse_n(lx, ly, cx, cy + 1, 29, 13);
+                if (aro <= 1.0f && aro > 0.86f) px = rgb565(255, 200, 70);
+                int sx = cx + 24, sy = cy - 22; /* estrelinha */
+                int ax = lx - sx, ay = ly - sy;
+                if ((ax >= -1 && ax <= 1 && ay >= -6 && ay <= 6)
+                    || (ay >= -1 && ay <= 1 && ax >= -6 && ax <= 6))
+                    px = rgb565(255, 220, 90);
+            }
+            if (s_care_scene.drag_slot == i) {
+                float dash = fg_ellipse_n(lx, ly, cx, cy, 27, 10);
+                if (dash <= 1.0f && dash > 0.78f
+                    && ((lx + ly) / 6) % 2 == 0)
+                    px = rgb565(120, 100, 90);
+            } else if (food_mini_pixel(s_care_scene.plates[i], 0, cx, cy,
+                                       2, 1, lx, ly, &out)) {
+                px = s_care_scene.done ? dim565(out, 55) : out;
+            }
+            if (scene_text(SHORT[s_care_scene.plates[i]], cx, 200, 1,
+                           lx, ly, &out)
+                && !(cx == 116 && in_circle(lx, ly, 116, 214, 12)))
+                px = out;
+        }
+        /* comida grande com entalhe durante a bocada */
+        if (ph >= 0.0f && food_pixel(lx, ly, &out)) px = out;
+        /* comida seguindo o dedo */
+        if (s_care_scene.drag_slot >= 0) {
+            int dx = s_care_scene.drag_x, dy = s_care_scene.drag_y;
+            if (fg_ring(lx, ly, dx, dy, 24, 1.6f) > 0.25f)
+                px = blend565(px, rgb565(255, 220, 150), 60);
+            if (food_mini_pixel(s_care_scene.plates[s_care_scene.drag_slot],
+                                0, dx, dy, 3, 2, lx, ly, &out))
+                px = out;
+        }
+        if (refusing && !belly) {
+            /* patinha barrando + X vermelho */
+            if (fg_ellipse_n(lx, ly, 152, 138, 13, 10) <= 1.0f)
+                px = rgb565(252, 238, 214);
+            for (int i = 0; i < 3; i++)
+                if (in_circle(lx, ly, 143 + i * 9, 128, 4))
+                    px = rgb565(252, 238, 214);
+            if (fg_seg(lx, ly, 142, 128, 162, 148, 2.6f) > 0.25f
+                || fg_seg(lx, ly, 142, 148, 162, 128, 2.6f) > 0.25f)
+                px = rgb565(232, 60, 60);
+        }
+        /* balaozinho de reacao */
+        const char *say = belly ? "AI!"
+                        : refusing ? (s_care_scene.angry_charme
+                                          && s_care_scene.charme_done
+                                          && s_jq.needs.satiety
+                                                 <= JQ_COMER_FULL_ABOVE
+                                          ? "HMPH.." : "CHEIO!")
+                        : ph >= 0.0f ? "NHAC!"
+                        : s_care_scene.done ? "NHAC NHAC" : NULL;
+        if (say) {
+            int bw = (int)strlen(say) * 4 + 12;
+            if (in_rrect(lx, ly, 172 - bw / 2, 84, 172 + bw / 2, 102, 7)) {
+                px = WHITE;
+                if (scene_text(say, 172, 89, 1, lx, ly, &out)
+                    && out == WHITE)
+                    px = DARK;
+            }
+            if (in_tri(lx, ly, 156, 102, 166, 102, 150, 114)) px = WHITE;
+        }
         if (s_care_scene.progress > 0) { /* migalhas na toalha */
             static const int CRUMB[8][2] = { {72,196},{86,202},{100,198},
                 {132,200},{146,196},{158,202},{94,190},{140,190} };
@@ -4368,13 +4686,20 @@ static uint16_t care_scene_pixel(int lx, int ly) {
                     px = food_crumb(s_care_scene.food);
             }
         }
-        if (s_care_scene.progress > 0) /* coracoezinhos */
-            for (int i = 0; i < 2; i++) {
+        if ((s_care_scene.progress > 0 || s_care_scene.done) && !belly)
+            for (int i = 0; i < 2; i++) { /* coracoezinhos */
                 float k = fmodf(s_t * 0.5f + i / 2.0f, 1.0f);
                 int hx = (i ? 176 : 56) + (int)(4 * sinf(k * 8.0f + i));
                 int hy = 156 - (int)(62 * k);
                 if (scene_heart(lx, ly, hx, hy, 7)) px = rgb565(255, 106, 138);
             }
+        if (belly) { /* vinheta vermelha na borda do AMOLED */
+            int dx = lx - 116, dy = ly - 116;
+            int d2 = dx * dx + dy * dy;
+            if (d2 > 102 * 102)
+                px = blend565(px, rgb565(200, 40, 40),
+                              d2 > 112 * 112 ? 70 : 40);
+        }
         return px;
     }
     if (s_page == PAGE_BANHO) {
@@ -5076,6 +5401,7 @@ int juquinha_redraw_mode(void) {
             ? JQ_REDRAW_KIND_STATIC
         : s_page == PAGE_HOME || s_page == PAGE_NAVEGACAO
           || s_page == PAGE_MENU || s_page == PAGE_CUIDAR
+          || s_page == PAGE_COMER /* arrastar: parcial deixa rastro */
           || fg_page_index() >= 0 /* linha fina branca: parcial perde */
             ? JQ_REDRAW_KIND_ANIMATED : JQ_REDRAW_KIND_PARTIAL;
     unsigned sig = kind == JQ_REDRAW_KIND_STATIC ? cfg_signature() : 0;
@@ -5093,7 +5419,8 @@ int juquinha_redraw_mode(void) {
 int juquinha_full_redraw(void) {
     return fg_page_index() >= 0 || s_page == PAGE_CONFIGS || s_page == PAGE_WIFI
         || s_page == PAGE_NAVEGACAO || s_page == PAGE_MENU
-        || s_page == PAGE_CUIDAR || s_page == PAGE_HOME;
+        || s_page == PAGE_CUIDAR || s_page == PAGE_HOME
+        || s_page == PAGE_COMER;
 }
 
 void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int y1) {
