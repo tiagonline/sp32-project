@@ -127,6 +127,19 @@ void jq_event(jq_state_t *st, jq_event_t ev, uint32_t dt_ms) {
         n->hygiene = 100;
         set_transient(st, JQ_EMO_HAPPY, 4000);
         break;
+    case JQ_EV_SCRUB:
+        /* Evento separado do JQ_EV_BATH (=100, compatibilidade): a
+         * cena Banho paga a limpeza aos poucos, conforme o gesto;
+         * dt_ms carrega quantos pontos este trecho rendeu. */
+        n->hygiene = clampi(n->hygiene + (int)dt_ms, 0, 100);
+        if (n->hygiene >= 100)
+            set_transient(st, JQ_EMO_HAPPY, 4000);
+        break;
+    case JQ_EV_BATH_REFUSE:
+        /* Insistiu no banho ja limpo: -5 de humor, higiene intacta. */
+        n->mood = clampi(n->mood - 5, -100, 100);
+        set_transient(st, JQ_EMO_ANGRY, 4000);
+        break;
     case JQ_EV_STUDY:
         n->study = clampi(n->study + 20, 0, 100);
         n->energy = clampi(n->energy - 8, 0, 100);
@@ -140,6 +153,14 @@ void jq_event(jq_state_t *st, jq_event_t ev, uint32_t dt_ms) {
         st->sleeping = !st->sleeping;
         st->emotion_ms = 0;
         st->emotion = base_emotion(st);
+        break;
+    case JQ_EV_WAKE_ANGRY:
+        /* Evento separado do JQ_EV_SLEEP (que segue alternando):
+         * acordado na marra fica puto; com energia < 50 ainda
+         * perde 10 de humor. */
+        st->sleeping = false;
+        if (n->energy < 50) n->mood = clampi(n->mood - 10, -100, 100);
+        set_transient(st, JQ_EMO_ANGRY, 6000);
         break;
     case JQ_EV_WAKE_WORD:
         st->sleeping = false;

@@ -53,16 +53,107 @@ int main(void) {
     jq_care_scene_start_food(&s, JQ_CARE_SCENE_COMER, (jq_food_t)99);
     assert(s.food == JQ_FOOD_TORTA);
 
-    /* Banho: esfregar enche a espuma; concluir recompensa uma vez. */
-    jq_care_scene_start(&s, JQ_CARE_SCENE_BANHO);
-    assert(jq_care_scene_scrub(&s, 30) == JQ_CARE_ACT_NONE);
-    assert(s.progress > 0 && s.progress < JQ_CARE_BANHO_META);
-    int act = JQ_CARE_ACT_NONE;
-    for (int i = 0; i < 40 && !s.done; i++)
-        act = jq_care_scene_scrub(&s, 30);
-    assert(s.done && act == JQ_CARE_ACT_REWARD);
-    assert(jq_care_scene_scrub(&s, 90) == JQ_CARE_ACT_NONE);
-    assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_RETURN);
+    /* Banho interativo (31/12/2026): 3 etapas nas ferramentas do
+     * cenario, limpeza gradual (JQ_EV_SCRUB; JQ_EV_BATH intacto),
+     * ferramenta destacada por etapa e sacudida no fim. */
+    {
+        jq_state_t st;
+        jq_init(&st, 12);
+        st.needs.hygiene = 10;
+        jq_banho_session_t ses = { 0 };
+        jq_care_scene_start_banho(&s, &ses, st.needs.hygiene, 0);
+        assert(s.banho_stage == JQ_BANHO_ESFREGAR && !s.done);
+        assert(jq_banho_tool_highlighted(&s, JQ_BANHO_TOOL_ESCOVA));
+        assert(!jq_banho_tool_highlighted(&s, JQ_BANHO_TOOL_CHUVEIRO));
+        assert(!jq_banho_tool_highlighted(&s, JQ_BANHO_TOOL_TOALHA));
+        assert(!s.banho_cold); /* sem calor: agua normal */
+        /* Ferramenta errada balanca, nao agarra nem avanca. */
+        assert(jq_care_banho_press(&s, JQ_BANHO_TOWEL_X,
+                                   JQ_BANHO_TOWEL_Y, st.needs.hygiene)
+               == JQ_CARE_ACT_WIGGLE);
+        assert(s.banho_tool < 0 && s.banho_stage == JQ_BANHO_ESFREGAR);
+        /* Toque sozinho nao avanca etapa (banho e gesto). */
+        assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_NONE && !s.done);
+        /* Etapa 1: esfregar pinta espuma e a limpeza sobe aos
+         * poucos, nunca de uma vez. */
+        assert(jq_care_banho_press(&s, JQ_BANHO_BRUSH_X,
+                                   JQ_BANHO_BRUSH_Y, st.needs.hygiene)
+               == JQ_CARE_ACT_NONE);
+        assert(s.banho_tool == JQ_BANHO_TOOL_ESCOVA);
+        int first_gain = -1, stage_act = 0;
+        for (int i = 0; i < 60 && s.banho_stage == JQ_BANHO_ESFREGAR;
+             i++) {
+            int x = (i & 1) ? 76 : 156;
+            int y = 92 + (i % 4) * 18;
+            int act = jq_care_banho_move(&s, x, y, st.needs.hygiene);
+            if (act & JQ_CARE_ACT_WASH) {
+                if (first_gain < 0) first_gain = s.banho_gain;
+                assert(s.banho_gain > 0 && s.banho_gain < 20);
+                jq_event(&st, JQ_EV_SCRUB, (uint32_t)s.banho_gain);
+                assert(st.needs.hygiene < 100); /* gradual */
+            }
+            stage_act |= act;
+        }
+        assert(s.banho_stage == JQ_BANHO_ENXAGUAR);
+        assert(stage_act & JQ_CARE_ACT_STAGE);
+        assert(first_gain > 0);
+        assert(jq_banho_foam_total(&s) >= JQ_BANHO_SCRUB_FOAM_MIN);
+        /* 50% do orcamento (90) esfregando: 10 -> ~55. */
+        assert(st.needs.hygiene >= 50 && st.needs.hygiene <= 60);
+        assert(jq_banho_tool_highlighted(&s, JQ_BANHO_TOOL_CHUVEIRO));
+        assert(!jq_banho_tool_highlighted(&s, JQ_BANHO_TOOL_ESCOVA));
+        jq_care_banho_release(&s, 156, 146);
+        /* Etapa 2: chuveirinho derrete a espuma onde passa. */
+        int foam_before_rinse = jq_banho_foam_total(&s);
+        assert(jq_care_banho_press(&s, JQ_BANHO_SHOWER_X,
+                                   JQ_BANHO_SHOWER_Y, st.needs.hygiene)
+               == JQ_CARE_ACT_NONE);
+        assert(s.banho_tool == JQ_BANHO_TOOL_CHUVEIRO);
+        for (int i = 0; i < 200 && s.banho_stage == JQ_BANHO_ENXAGUAR;
+             i++) {
+            int col = i % JQ_BATH_FOAM_COLS;
+            int row = (i / JQ_BATH_FOAM_COLS) % JQ_BATH_FOAM_ROWS;
+            int act = jq_care_banho_move(&s, jq_bath_foam_cx(col),
+                                         jq_bath_foam_cy(row),
+                                         st.needs.hygiene);
+            if (act & JQ_CARE_ACT_WASH)
+                jq_event(&st, JQ_EV_SCRUB, (uint32_t)s.banho_gain);
+        }
+        assert(s.banho_stage == JQ_BANHO_SECAR);
+        assert(jq_banho_foam_total(&s) == 0);
+        assert(foam_before_rinse > 0 && s.banho_wet == 100);
+        /* 80% do orcamento ate enxaguar: 10 -> ~82. */
+        assert(st.needs.hygiene >= 78 && st.needs.hygiene <= 86);
+        assert(jq_banho_tool_highlighted(&s, JQ_BANHO_TOOL_TOALHA));
+        jq_care_banho_release(&s, 116, 120);
+        /* Etapa 3: toalha seca; fim com sacudida e CHEIROSO. */
+        assert(jq_care_banho_press(&s, JQ_BANHO_TOWEL_X,
+                                   JQ_BANHO_TOWEL_Y, st.needs.hygiene)
+               == JQ_CARE_ACT_NONE);
+        assert(s.banho_tool == JQ_BANHO_TOOL_TOALHA);
+        int shake_act = 0;
+        for (int i = 0; i < 40 && s.banho_stage == JQ_BANHO_SECAR; i++) {
+            int act = jq_care_banho_move(&s, (i & 1) ? 76 : 156, 110,
+                                         st.needs.hygiene);
+            if (act & JQ_CARE_ACT_WASH)
+                jq_event(&st, JQ_EV_SCRUB, (uint32_t)s.banho_gain);
+            shake_act |= act;
+        }
+        assert(s.banho_stage == JQ_BANHO_SACUDIR);
+        assert(shake_act & JQ_CARE_ACT_SHAKE);
+        assert(st.needs.hygiene == 100);
+        assert(jq_banho_highlight_tool(&s) == -1);
+        assert(jq_care_scene_tick(&s, JQ_BANHO_SHAKE_MS - 1)
+               == JQ_CARE_ACT_NONE);
+        assert(jq_care_scene_tick(&s, 1) == JQ_CARE_ACT_REWARD);
+        assert(s.banho_stage == JQ_BANHO_PRONTO && s.done);
+        assert(s.progress == 100);
+        assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_RETURN);
+        /* JQ_EV_BATH continua =100 de uma vez (compatibilidade). */
+        st.needs.hygiene = 10;
+        jq_event(&st, JQ_EV_BATH, 0);
+        assert(st.needs.hygiene == 100);
+    }
 
     /* Banho: escova pinta espuma onde passa e o montinho fica. */
     jq_care_scene_start(&s, JQ_CARE_SCENE_BANHO);
@@ -101,17 +192,105 @@ int main(void) {
     assert(bx >= 0 && jq_care_bath_pop_at(&s, bx, by) == 1);
     assert(jq_care_bath_pop_at(&s, 4, 4) == 0);
 
-    /* Concluir o banho dispara o enxague. */
-    jq_care_scene_start(&s, JQ_CARE_SCENE_BANHO);
-    assert(s.rinse_ms < 0);
-    for (int i = 0; i < 40 && !s.done; i++) jq_care_scene_scrub(&s, 30);
-    assert(s.done && s.rinse_ms == 0);
-    jq_care_scene_tick(&s, 500);
-    assert(s.rinse_ms == 500);
+    /* Recusa ja limpo (>90): 1a tentativa foge da espuma sem
+     * penalidade; insistir custa -5 de humor uma vez, sem mexer
+     * na higiene. No limite exato (90) ainda toma banho. */
+    {
+        jq_state_t st;
+        jq_init(&st, 12);
+        st.needs.hygiene = 95;
+        st.needs.mood = 20;
+        jq_banho_session_t ses = { 0 };
+        jq_care_scene_start_banho(&s, &ses, st.needs.hygiene, 1);
+        assert(s.banho_clean_blocked && s.banho_cold);
+        assert(jq_care_banho_press(&s, JQ_BANHO_BRUSH_X,
+                                   JQ_BANHO_BRUSH_Y, st.needs.hygiene)
+               == JQ_CARE_ACT_FLEE);
+        assert(s.banho_flee_ms == 0 && s.banho_tool < 0);
+        assert(st.needs.mood == 20 && st.needs.hygiene == 95);
+        assert(jq_care_banho_press(&s, JQ_BANHO_BRUSH_X,
+                                   JQ_BANHO_BRUSH_Y, st.needs.hygiene)
+               == JQ_CARE_ACT_BATH_REFUSE);
+        jq_event(&st, JQ_EV_BATH_REFUSE, 0);
+        assert(st.needs.mood == 15 && st.needs.hygiene == 95);
+        assert(s.banho_refuse_ms == 0);
+        /* Terceira tentativa: foge de novo, sem outro -5. */
+        assert(jq_care_banho_press(&s, JQ_BANHO_BRUSH_X,
+                                   JQ_BANHO_BRUSH_Y, st.needs.hygiene)
+               == JQ_CARE_ACT_FLEE);
+        assert(st.needs.mood == 15);
+        /* Sair e reentrar ja limpo continua recusando (a entrada
+         * bloqueada nao vira sessao ativa). */
+        jq_banho_session_save(&s, &ses);
+        assert(!ses.active && !ses.completed);
+        jq_care_scene_start_banho(&s, &ses, 95, 0);
+        assert(s.banho_clean_blocked && !s.banho_refused_once);
+        /* Limite exato: 90 nao recusa. */
+        jq_banho_session_t ses90 = { 0 };
+        jq_care_scene_start_banho(&s, &ses90, 90, 0);
+        assert(!s.banho_clean_blocked);
+        assert(jq_care_banho_press(&s, JQ_BANHO_BRUSH_X,
+                                   JQ_BANHO_BRUSH_Y, 90)
+               == JQ_CARE_ACT_NONE);
+        assert(s.banho_tool == JQ_BANHO_TOOL_ESCOVA);
+        assert(jq_banho_too_clean(91) && !jq_banho_too_clean(90));
+    }
 
-    /* Banho tambem avanca tocando, mas nao conclui num toque so. */
-    jq_care_scene_start(&s, JQ_CARE_SCENE_BANHO);
-    assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_NONE && !s.done);
+    /* Sujo demais (<25): so o estado; a regra -2 saude/2 min ja
+     * existe no nucleo e nao e duplicada na cena. */
+    {
+        jq_state_t st;
+        jq_init(&st, 12);
+        st.needs.satiety = 100;
+        st.needs.hygiene = 10;
+        st.needs.health = 90;
+        assert(jq_banho_dirty(24) && !jq_banho_dirty(25));
+        jq_event(&st, JQ_EV_TICK, 120000);
+        assert(st.needs.health == 88);
+    }
+
+    /* Anti-farm: sair no meio e reentrar preserva etapa, espuma
+     * e trabalho; concluido nao paga de novo ate a higiene cair
+     * 20 do fechamento. */
+    {
+        jq_banho_session_t ses = { 0 };
+        jq_care_scene_start_banho(&s, &ses, 30, 0);
+        jq_care_banho_press(&s, JQ_BANHO_BRUSH_X, JQ_BANHO_BRUSH_Y, 30);
+        for (int i = 0; i < 4; i++)
+            jq_care_banho_move(&s, (i & 1) ? 80 : 150, 100 + i * 10, 30);
+        int foam_mid = jq_banho_foam_total(&s);
+        int work_mid = s.banho_scrub_work;
+        assert(foam_mid > 0 && work_mid > 0);
+        jq_care_banho_release(&s, 150, 130);
+        jq_banho_session_save(&s, &ses); /* saiu pelo voltar */
+        assert(ses.active && !ses.completed);
+        jq_care_scene_start_banho(&s, &ses, 44, 0); /* reentrou */
+        assert(s.banho_stage == JQ_BANHO_ESFREGAR);
+        assert(jq_banho_foam_total(&s) == foam_mid);
+        assert(s.banho_scrub_work == work_mid);
+        assert(s.banho_start_hygiene == 30); /* orcamento nao refaz */
+        /* Concluido: reentrar entra cheiroso, sem recompensa nova
+         * e sem recomecar esfregando. */
+        ses.active = 0;
+        ses.completed = 1;
+        ses.stage = JQ_BANHO_PRONTO;
+        ses.paid_hygiene = 100;
+        ses.start_hygiene = 30;
+        ses.paid = 70;
+        assert(jq_banho_session_blocked(&ses, 100));
+        assert(jq_banho_session_blocked(&ses, 81)); /* caiu 19: nao */
+        assert(!jq_banho_session_blocked(&ses, 80)); /* caiu 20: sim */
+        jq_care_scene_start_banho(&s, &ses, 100, 0);
+        assert(s.done && s.banho_stage == JQ_BANHO_PRONTO);
+        assert(jq_care_scene_tick(&s, 500) == JQ_CARE_ACT_NONE);
+        assert(jq_care_banho_press(&s, JQ_BANHO_BRUSH_X,
+                                   JQ_BANHO_BRUSH_Y, 100)
+               == JQ_CARE_ACT_FLEE); /* nao recomeca: foge */
+        /* Higiene caiu 20: banho novo libera. */
+        jq_care_scene_start_banho(&s, &ses, 80, 0);
+        assert(!s.done && s.banho_stage == JQ_BANHO_ESFREGAR);
+        assert(!s.banho_clean_blocked);
+    }
 
     /* Saude: um toque aplica, o seguinte volta, sem repetir. */
     jq_care_scene_start(&s, JQ_CARE_SCENE_SAUDE);
@@ -119,11 +298,13 @@ int main(void) {
     assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_RETURN);
     assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_RETURN);
 
-    /* Dormir: toque acorda e volta; esfregar nao faz nada. */
+    /* Dormir: gesto de banho nao faz nada; acordado na cama, toque
+     * no Juquinha so balanca (a regra nova e 3 toques dormindo). */
     jq_care_scene_start(&s, JQ_CARE_SCENE_DORMIR);
-    assert(jq_care_scene_scrub(&s, 90) == JQ_CARE_ACT_NONE);
-    assert(jq_care_scene_tap(&s) ==
-           (JQ_CARE_ACT_WAKE | JQ_CARE_ACT_RETURN));
+    assert(jq_care_banho_press(&s, JQ_BANHO_BRUSH_X, JQ_BANHO_BRUSH_Y,
+                               50) == JQ_CARE_ACT_NONE);
+    assert(s.light_on && !s.covered && !jq_dormir_sleeping(&s));
+    assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_WIGGLE);
 
     /* Reentrar na cena zera o estado (nova recompensa possivel). */
     jq_care_scene_start(&s, JQ_CARE_SCENE_SAUDE);
@@ -315,6 +496,148 @@ int main(void) {
         assert(jq_care_comer_press(&s, jq_comer_plate_x(0),
                                    JQ_COMER_PLATE_Y) == -1);
         assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_RETURN);
+    }
+
+
+    /* ---- Dormir interativo (31/12/2026) ---- */
+    /* Cordinha + cobertor: dormindo so coberto no escuro; soltar
+     * antes da metade devolve; toque rapido balanca pra ensinar. */
+    {
+        jq_dormir_session_t ses = { 0 };
+        jq_care_scene_start_dormir(&s, &ses, 0);
+        assert(s.light_on && !s.covered && !jq_dormir_sleeping(&s));
+        /* Toque rapido no cobertor: balanca, nao cobre. */
+        assert(jq_care_dormir_press(&s, 110, 190) == 2);
+        assert(jq_care_dormir_release(&s, 111, 189, 80)
+               == JQ_CARE_ACT_WIGGLE);
+        assert(!s.covered && s.blanket_y == JQ_DORMIR_BLANKET_OPEN_Y);
+        /* Arrastar so um pouquinho e soltar: devolve. */
+        assert(jq_care_dormir_press(&s, 110, 190) == 2);
+        jq_care_dormir_move(&s, 110, 176);
+        assert(s.blanket_y == JQ_DORMIR_BLANKET_OPEN_Y - 14);
+        assert(jq_care_dormir_release(&s, 110, 176, 80)
+               == JQ_CARE_ACT_NONE);
+        assert(!s.covered && s.blanket_y == JQ_DORMIR_BLANKET_OPEN_Y);
+        /* Cobrir com a luz acesa ainda nao dorme. */
+        assert(jq_care_dormir_press(&s, 110, 190) == 2);
+        jq_care_dormir_move(&s, 110, 146);
+        assert(jq_care_dormir_release(&s, 110, 146, 80)
+               == JQ_CARE_ACT_BLANKET);
+        assert(s.covered && !jq_dormir_sleeping(&s));
+        /* Puxar a cordinha apaga e ai sim dorme (sonho sorteado). */
+        assert(jq_care_dormir_press(&s, JQ_DORMIR_CORD_X,
+                                     JQ_DORMIR_CORD_BALL_Y) == 1);
+        jq_care_dormir_move(&s, JQ_DORMIR_CORD_X,
+                            JQ_DORMIR_CORD_BALL_Y + 12);
+        assert(s.cord_pull == 12);
+        int act = jq_care_dormir_release(&s, JQ_DORMIR_CORD_X,
+                                         JQ_DORMIR_CORD_BALL_Y + 12, 80);
+        assert(act == (JQ_CARE_ACT_LIGHT | JQ_CARE_ACT_SLEEP));
+        assert(!s.light_on && jq_dormir_sleeping(&s));
+        /* Hitbox generosa: 17 px da bolinha ainda pega a cordinha. */
+        assert(jq_care_dormir_press(&s, JQ_DORMIR_CORD_X - 17,
+                                     JQ_DORMIR_CORD_BALL_Y) == 1);
+        jq_care_dormir_release(&s, JQ_DORMIR_CORD_X - 17,
+                               JQ_DORMIR_CORD_BALL_Y, 80); /* reacende */
+        assert(s.light_on && !jq_dormir_sleeping(&s));
+    }
+
+    /* Resmungo: 1o/2o toques nao acordam, contador zera devagar
+     * sem tocar, 3o acorda puto com luz e cobertor baguncado. */
+    {
+        jq_dormir_session_t ses = { 0 };
+        ses.initialized = 1; ses.light_on = 0; ses.covered = 1;
+        jq_care_scene_start_dormir(&s, &ses, 1);
+        assert(jq_dormir_sleeping(&s) && s.grumbles == 0);
+        assert(jq_care_dormir_tap_dog(&s, 40) == JQ_CARE_ACT_GRUMBLE);
+        assert(s.grumbles == 1 && jq_dormir_sleeping(&s));
+        jq_care_scene_tick(&s, JQ_DORMIR_GRUMBLE_MS);
+        assert(s.grumble_ms < 0 && s.grumbles == 1); /* balao some */
+        assert(jq_care_dormir_tap_dog(&s, 40) == JQ_CARE_ACT_GRUMBLE);
+        assert(s.grumbles == 2 && jq_dormir_sleeping(&s));
+        /* Parou de tocar: zera devagar, 1 a cada 4 s. */
+        jq_care_scene_tick(&s, JQ_DORMIR_GRUMBLE_DECAY_MS);
+        assert(s.grumbles == 1 && jq_dormir_sleeping(&s));
+        jq_care_scene_tick(&s, JQ_DORMIR_GRUMBLE_DECAY_MS);
+        assert(s.grumbles == 0);
+        /* Tres toques seguidos: o 3o acorda puto. */
+        assert(jq_care_dormir_tap_dog(&s, 40) == JQ_CARE_ACT_GRUMBLE);
+        assert(jq_care_dormir_tap_dog(&s, 40) == JQ_CARE_ACT_GRUMBLE);
+        int act = jq_care_dormir_tap_dog(&s, 40);
+        assert(act == (JQ_CARE_ACT_WAKE | JQ_CARE_ACT_WAKE_ANGRY));
+        assert(s.grumbles == 3 && s.light_on && !s.covered && s.messy);
+        assert(s.wake_ms == 0 && s.wake_penalty); /* energia 40 < 50 */
+        assert(!jq_dormir_sleeping(&s) && s.done);
+        assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_RETURN);
+    }
+
+    /* Penalidade so com energia < 50 (evento separado no nucleo;
+     * JQ_EV_SLEEP segue alternando, test_care intacto). */
+    {
+        jq_state_t st;
+        jq_init(&st, 23);
+        st.sleeping = true;
+        st.needs.energy = 49;
+        st.needs.mood = 20;
+        jq_event(&st, JQ_EV_WAKE_ANGRY, 0);
+        assert(!st.sleeping && st.needs.mood == 10);
+        assert(st.emotion == JQ_EMO_ANGRY);
+        st.sleeping = true;
+        st.needs.energy = 50; /* no limite: sem penalidade */
+        jq_event(&st, JQ_EV_WAKE_ANGRY, 0);
+        assert(!st.sleeping && st.needs.mood == 10);
+        assert(jq_dormir_wake_penalty(49) && !jq_dormir_wake_penalty(50));
+        assert(jq_dormir_too_tired(19) && !jq_dormir_too_tired(20));
+        /* Energia dormindo: +2 a cada 2 min (ja existia). */
+        st.sleeping = true;
+        st.needs.energy = 40;
+        jq_event(&st, JQ_EV_TICK, 120000);
+        assert(st.needs.energy == 42);
+    }
+
+    /* Anti-farm: sair no 2/3 e reentrar preserva luz, cobertor e
+     * resmungos; sem bonus de entrada. */
+    {
+        jq_dormir_session_t ses = { 0 };
+        ses.initialized = 1; ses.light_on = 0; ses.covered = 1;
+        jq_care_scene_start_dormir(&s, &ses, 1);
+        jq_care_dormir_tap_dog(&s, 60);
+        jq_care_dormir_tap_dog(&s, 60);
+        assert(s.grumbles == 2);
+        jq_dormir_session_save(&s, &ses); /* saiu pelo voltar */
+        jq_care_scene_start_dormir(&s, &ses, 1); /* reentrou */
+        assert(!s.light_on && s.covered && jq_dormir_sleeping(&s));
+        assert(s.grumbles == 2); /* paciencia nao zerou de graca */
+        assert(jq_care_dormir_tap_dog(&s, 60)
+               == (JQ_CARE_ACT_WAKE | JQ_CARE_ACT_WAKE_ANGRY));
+        assert(!s.wake_penalty); /* energia 60: sem selo -10 */
+    }
+
+    /* Sonho: sorteio nunca repete o anterior e alcanca os tres;
+     * ciclo Zzz -> sonho troca sem repetir. */
+    {
+        int seen_dream[JQ_DREAM_COUNT] = { 0 };
+        int last = -1;
+        for (uint32_t seed = 1; seed <= 4000; seed++) {
+            jq_dream_t d = jq_dream_pick(seed * 2654435761u, last);
+            assert(d >= 0 && d < JQ_DREAM_COUNT);
+            assert((int)d != last);
+            seen_dream[d] = 1;
+            last = (int)d;
+        }
+        for (int i = 0; i < JQ_DREAM_COUNT; i++) assert(seen_dream[i]);
+        assert(strcmp(jq_dream_name(JQ_DREAM_JABUTICABA),
+                      "JABUTICABA") == 0);
+        jq_dormir_session_t ses = { 0 };
+        ses.initialized = 1; ses.light_on = 0; ses.covered = 1;
+        ses.dream = JQ_DREAM_OSSO; ses.last_dream = -1;
+        jq_care_scene_start_dormir(&s, &ses, 1);
+        assert(!jq_dormir_dream_visible(&s)); /* comeca no Zzz */
+        jq_care_scene_tick(&s, JQ_DORMIR_DREAM_SHOW_MS);
+        assert(jq_dormir_dream_visible(&s));
+        jq_dream_t before = s.dream;
+        jq_care_scene_tick(&s, JQ_DORMIR_DREAM_CYCLE_MS);
+        assert(s.dream != before && s.last_dream == (int)before);
     }
 
 

@@ -1238,3 +1238,84 @@ backoff). Asserts novos em `test_configs`, `test_status`,
 idempotente (sleep hook ok → já aplicado). Limites: sono
 real, painel apagado, IMU desligando no escuro, corte por
 timer e consumo só provam na placa pareada.
+
+## Dormir interativo (31/12/2026, mockup aprovado pelo Ti)
+
+Sem commit nesta etapa (aguardando o "Sobe pro GitHub" do Ti).
+Cena própria de verdade, no molde do Comer: entra acordado na
+cama com o abajur real de `jq_bg_luzes` aceso; tocar/puxar a
+cordinha por código (hitbox r=18 na grade 233) liga/apaga a luz
+(cúpula cinza-azul e quarto escurece ao apagar); cobertor
+arrastável pra cima cobre e pra baixo descobre (soltar antes da
+metade devolve, toque rápido balança pra ensinar). Dormindo =
+coberto + escuro: Zzz e balão de sonho por código (osso, bola ou
+jabuticaba na paleta do Comer, sorteio sem repetir o anterior),
+energia +2 a cada 2 min pelo relógio que já existia. Toque no
+Juquinha dormindo: 1º/2º resmungam (HMM../PARA.., bolinhas 1/3 e
+2/3, tremidinha) sem acordar e o contador zera devagar sem tocar
+(−1 a cada 4 s); o 3º acorda puto (vinheta vermelha, EI! DORMIR!,
+luz volta, cobertor bagunçado) pelo evento separado
+`JQ_EV_WAKE_ANGRY` — −10 de humor e selo `-10 HUMOR` só com
+energia < 50; `JQ_EV_SLEEP` segue alternando (`test_care`
+intacto). Energia < 20: bocejo de boca aberta e recusa
+Brincar/Estudar na tela Cuidar (`SEM BRINCAR`/`SEM ESTUDAR` +
+`DESCANSAR ANTES`). Anti-farm igual ao Comer: sessão
+(`jq_dormir_session_t`) preserva luz, cobertor, resmungos e sonho
+ao sair pelo voltar e reentrar, sem bônus de entrada. Máximo 3
+opções de toque + voltar padrão (voltar mantém dormindo);
+`PAGE_DORMIR` entrou no redesenho animado (12,5 fps). O teste
+antigo de 1 toque em `test_care_scenes.c` virou a regra dos 3
+toques (aprovado com o mockup), com cobertura de resmungo sem
+acordar, penalidade só < 50, anti-farm e sonho sem repetir.
+16 suítes verdes (`gcc -std=c11 -Wall -Wextra -Werror`),
+`install_v3.sh` idempotente, build do simulador OK. Screenshots
+reais redondos 466×466 conferidos um a um:
+`sim-dormir-{acordado,apagada,dormindo,sonho-osso,sonho-bola,sonho-jabuticaba,resmungo,puto,bocejo}-redonda.png`
+(`JQ_SIM_PAGE=dormir`, `JQ_SIM_DORMIR=<estado>`). Limites: gesto
+com dedo real a 12,5 fps, som/vibração do resmungo e do acordar
+puto e sensação do arrasto só provam na placa pareada; roteiro em
+`../docs/roteiro-de-teste.md`.
+
+## Banho interativo (31/12/2026, mockup aprovado pelo Ti)
+
+Sem commit nesta etapa (aguardando o "Sobe pro GitHub" do Ti,
+junto com o Dormir). Cena própria de verdade, no molde do
+Comer/Dormir: 3 etapas com as ferramentas do próprio banheiro —
+escovinha apoiada à direita da banheira esfrega e pinta espuma
+em até 3 níveis na grade real (bolhas sobem e estouram),
+chuveirinho da parede arrastável com mangueira por código
+enxágua derretendo a espuma onde passa, toalha rosa do varal
+arrastável seca as gotinhas (varal esvazia); fim com sacudida
+(orelhas em pé, arcos e gotinhas em parábola) e selo CHEIROSO.
+A ferramenta da etapa atual fica destacada (aro/moldura dourada)
+e as outras esmaecidas; ferramenta errada balança pra ensinar a
+ordem. Máximo 3 opções de toque + voltar padrão; `PAGE_BANHO`
+entrou no redesenho animado (12,5 fps). Limpeza sobe conforme o
+gesto pelo evento separado `JQ_EV_SCRUB` (orçamento 100 −
+higiene inicial pago 50/30/20% por etapa, sem salto);
+`JQ_EV_BATH` (=100) segue intacto (`test_care` sem alteração).
+Sujo: manchinhas, linhinhas de cheiro, água turva e patinho de
+borracha boiando por código. Já limpo (>90): 1ª tentativa foge
+da espuma (SAI ESPUMA!), insistir dá DE NOVO?, patinha barrando
+com X, vinheta vermelha e −5 de humor pelo evento separado
+`JQ_EV_BATH_REFUSE`, sem mexer na higiene. Sujo demais (<25) só
+mostra o estado (SUJO DEMAIS, cara abatida, selo
+`-2 SAUDE / 2 MIN`); a regra já existia no núcleo. Água fria no
+calor via `jq_temp_heat()` com dado de clima (azul-gelo,
+DELICIA!); sem dado, água normal. Anti-farm igual ao Comer:
+sessão (`jq_banho_session_t`) guarda etapa, espuma e conclusão
+ao sair/reentrar, sem pagar de novo até a higiene cair 20 do
+fechamento. Os trechos de `test_care_scenes.c` que esperavam
+banho concluído só esfregando e enxágue automático viraram a
+sequência de 3 etapas (aprovado com o mockup), com cobertura de
+limpeza gradual, etapas na ordem, recusa >90 com −5 só ao
+insistir, anti-farm e ferramenta destacada por etapa. 16 suítes
+verdes (`gcc -std=c11 -Wall -Wextra -Werror`), `install_v3.sh`
+idempotente, build do simulador OK. Screenshots reais redondos
+466×466 conferidos um a um:
+`sim-banho-{sujo,esfregando,enxaguando,secando,sacudindo,cheiroso,recusa}-redonda.png`
+(+ `frio` e `descuidado` de bônus; `JQ_SIM_PAGE=banho`,
+`JQ_SIM_BANHO=<estado>`). Limites: gesto com dedo real a
+12,5 fps, sensação de pegar cada ferramenta, som/vibração da
+recusa e da sacudida e água fria com clima real só provam na
+placa pareada; roteiro em `../docs/roteiro-de-teste.md`.

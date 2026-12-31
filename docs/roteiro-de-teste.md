@@ -57,3 +57,66 @@ Só prova na placa pareada; no simulador o gesto é com o mouse.
    na primeira oferta e cede na segunda (favorito cede de cara).
 7. Os 3 pratos mudam a cada entrada, sem repetir a mesma
    sequência, e as 6 comidas aparecem no rodízio.
+
+## Dormir interativo (31/12/2026)
+
+Só prova na placa pareada; no simulador o gesto é com o mouse.
+
+1. Cuidar > DORMIR: entra acordado na cama, abajur aceso, dica
+   PUXA A CORDINHA. Tocar/puxar a cordinha (bolinha dourada ao
+   lado do abajur) apaga a luz e a cordinha balança; puxar de novo
+   reacende. Conferir se o dedo acerta a cordinha sem esforço
+   (hitbox r=18 na grade lógica) e se não confunde com a cama.
+2. Arrastar o cobertor pra cima a 12,5 fps: acompanha o dedo sem
+   rastro, linha tracejada marca a metade; soltar antes devolve,
+   toque rápido só balança. Coberto + escuro = dormindo (Zzz,
+   depois balão de sonho osso/bola/jabuticaba sem repetir seguido).
+   Cobrir com a luz acesa não dorme; apagar depois dorme.
+3. Dormindo, tocar no Juquinha 1 vez: resmunga HMM.. com bolinha
+   1/3 e segue dormindo (vibração leve). 2ª: PARA.. 2/3. Esperar
+   ~8 s sem tocar: bolinhas somem devagar e ele volta ao Zzz/sonho.
+   Sair pelo voltar no 2/3 e reentrar: continua 2/3, coberto e no
+   escuro (anti-farm, sem bônus de entrada).
+4. 3º toque seguido: acorda puto (EI! DORMIR!, vinheta vermelha,
+   luz volta, cobertor bagunçado, vibração forte). Com energia
+   abaixo da metade (risco branco na barra), selo -10 HUMOR e o
+   humor cai na tela Cuidar; acima, sem selo. Toque seguinte volta.
+5. Energia na barra sobe +2 a cada 2 min dormindo (conferir em
+   ~5 min: +4 ou +6). Descobrir ou reacender a luz acorda de
+   leve, sem penalidade.
+6. Com energia bem baixa (barra vermelha, < 20): boceja na cama e
+   na tela Cuidar; Brincar/Estudar recusam com SEM BRINCAR /
+   SEM ESTUDAR + DESCANSAR ANTES, sem abrir o jogo.
+
+## Banho interativo (31/12/2026)
+
+Só prova na placa pareada; no simulador o gesto é com o mouse.
+
+1. Cuidar > BANHO sujo: manchinhas, cheirinho, água turva e
+   patinho boiando; escovinha destacada com aro dourado à direita
+   da banheira, chuveirinho e toalha esmaecidos. Pegar a
+   ferramenta errada só balança, sem avançar. Arrastar a escova
+   sobre ele a 12,5 fps: espuma nasce onde passa (até 3 níveis),
+   bolhas sobem e a barra de limpeza sobe aos poucos, sem salto.
+   Se parecer travado ou a escova difícil de pegar, anotar.
+2. Esfregou bastante: etapa vira 2/3, chuveirinho da parede
+   destaca. Arrastar o chuveirinho sobre ele: mangueira acompanha,
+   jatos derretem a espuma onde passam. Soltar: ele volta pro
+   suporte. Só avança quando a espuma some toda.
+3. Etapa 3/3: toalha do varal destaca; arrastar sobre ele seca as
+   gotinhas (varal fica vazio enquanto arrasta). Secou: sacudida
+   com gotinhas voando, selo CHEIROSO e brilhos; toque volta.
+4. Sair pelo voltar no meio (com espuma) e reentrar: continua na
+   mesma etapa, com a mesma espuma, sem pagar limpeza de novo.
+   Concluir, sair e reentrar: entra cheiroso; só toma outro banho
+   quando a limpeza cair 20 pontos do fechamento (anti-farm).
+5. Já limpo (barra passando do risco branco, acima de 90): pegar
+   a escova faz ele fugir da espuma (SAI ESPUMA!). Insistir:
+   DE NOVO?, patinha barrando com X, vinheta vermelha, vibração
+   forte e selo -5 HUMOR; a limpeza não muda. Uma vez por entrada.
+6. Sujo demais (barra vermelha, abaixo de 25): SUJO DEMAIS, cara
+   abatida e selo -2 SAUDE / 2 MIN; conferir em ~5 min se a saúde
+   cai 4 ou 6 na tela Cuidar (regra que já existia).
+7. Dia quente (acima de 28 °C no clima): água azul-gelo, sol
+   forte na janela e DELICIA! no enxágue. Sem dado de clima,
+   água normal, sem inventar temperatura.

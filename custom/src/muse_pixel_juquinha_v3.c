@@ -88,6 +88,25 @@
  * a fome voltar (jq_care_scenes.h). Cena em redesenho animado.
  *   JQ_SIM_COMER=parado|arrastando|mordendo|satisfeito|recusa|dor|
  *                cafe|janta|puto (estado forcado p/ screenshot)
+ * Dormir interativo (31/12/2026, mockup aprovado pelo Ti): quarto
+ * com o abajur real de jq_bg_luzes e cordinha por codigo (hitbox
+ * r=18), cobertor arrastavel (dormindo = coberto + escuro), sonho
+ * em nuvem (osso/bola/jabuticaba sem repetir), resmungo nos 2
+ * primeiros toques e 3o acorda puto (-10 humor so energia < 50,
+ * JQ_EV_WAKE_ANGRY). Energia < 20: bocejo e recusa Brincar/
+ * Estudar. Anti-farm: sessao preserva estado ao sair/reentrar.
+ * Cena em redesenho animado (12,5 fps).
+ *   JQ_SIM_DORMIR=acordado|apagada|dormindo|sonho-osso|sonho-bola|
+ *                 sonho-jabuticaba|resmungo|puto|bocejo
+ * Banho interativo (31/12/2026, mockup aprovado pelo Ti): 3 etapas
+ * com as ferramentas do cenario (escovinha esfrega/espuma,
+ * chuveirinho enxagua, toalha seca), sacudida + CHEIROSO, limpeza
+ * gradual (JQ_EV_SCRUB), recusa ja limpo (foge, insistir -5),
+ * sujo demais so mostra (-2 saude/2 min ja existe), agua fria no
+ * calor via jq_temp_heat() e anti-farm por sessao. Cena em
+ * redesenho animado (12,5 fps).
+ *   JQ_SIM_BANHO=sujo|esfregando|enxaguando|secando|sacudindo|
+ *                cheiroso|recusa|frio|descuidado
  * Balao de resposta (v9): legenda real do Muse vira balao de fala.
  * Fidgets v10 (27/12/2026): visual 8-bit colorido (bloco 2x2 tingido
  * por fidget), menu direto (ultimo item VOLTAR), aba de
@@ -242,6 +261,11 @@ static float s_care_scene_start;
 static int s_last_food = -1; /* ultima comida servida (rodizio) */
 static int s_last_trio[3] = { -1, -1, -1 }; /* sequencia anterior */
 static jq_comer_meal_t s_meal; /* anti-farm da refeicao (sessao) */
+static jq_dormir_session_t s_dormir; /* anti-farm do Dormir (sessao) */
+static jq_banho_session_t s_banho;   /* anti-farm do Banho (sessao) */
+static void care_scene_apply(int act);
+static float s_care_refuse_until = -1.0f; /* recusa energia < 20 */
+static const char *s_care_refuse_text = "";
 void juquinha_vibrate(int ms); /* definicao fraca mais abaixo */
 static int care_scene_is_page(int page);
 void juquinha_fidget_sound_pcm(const int16_t *pcm, int frames,
@@ -509,6 +533,7 @@ static const char *glyph(char c) {
     case '+': return "     #  ###  #     ";
     case '-': return "       ###         ";
     case ',': return "              #  # ";
+    case '/': return "  #   #   #   #  #  ";
     case '^': return " #  # #            ";
     case '<': return "  #  #  #    #    #";
     case '>': return "#    #    #  #  #  ";
@@ -945,7 +970,14 @@ static void pet_tick(uint32_t dt_ms) {
         s_pending_at = 0;
         pet_save();
     }
-    if (care_scene_is_page(s_page)) jq_care_scene_tick(&s_care_scene, dt_ms);
+    if (care_scene_is_page(s_page)) {
+        int act = jq_care_scene_tick(&s_care_scene, dt_ms);
+        if (act) care_scene_apply(act); /* sacudida terminou: fecha */
+    }
+    if (s_page == PAGE_DORMIR) /* resmungo/sonho persistem ao sair */
+        jq_dormir_session_save(&s_care_scene, &s_dormir);
+    if (s_page == PAGE_BANHO) /* etapa/espuma persistem ao sair */
+        jq_banho_session_save(&s_care_scene, &s_banho);
     if (s_page == PAGE_BRINCAR) jq_catch_tick(&s_catch, dt_ms);
     int done = (s_page == PAGE_BRINCAR && jq_catch_done(&s_catch))
             || (s_page == PAGE_ESTUDAR && jq_quiz_done(&s_quiz));
@@ -969,8 +1001,7 @@ static int care_scene_page(jq_care_scene_kind_t kind) {
 static int care_scene_is_page(int page) {
     return page >= PAGE_COMER && page <= PAGE_DORMIR;
 }
-/* Abre a cena a partir do botao i da tela Cuidar. Dormir ja apaga a
- * luz ao entrar (se ja dormia, continua dormindo). */
+/* Abre a cena a partir do botao i da tela Cuidar. */
 static void care_scene_open(int i) {
     static const jq_care_scene_kind_t KIND[6] = {
         JQ_CARE_SCENE_COMER, JQ_CARE_SCENE_BANHO, JQ_CARE_SCENE_COMER,
@@ -996,15 +1027,22 @@ static void care_scene_open(int i) {
             s_jq.emotion == JQ_EMO_ANGRY || s_jq.needs.mood <= -50,
             s_meal.bites,
             jq_comer_meal_blocked(&s_meal, s_jq.needs.satiety));
+    } else if (KIND[i] == JQ_CARE_SCENE_BANHO) {
+        /* Retoma etapa/espuma da sessao ou entra cheiroso (sem
+         * pagar de novo); ja limpo recusa. Agua fria so com dado
+         * de clima quente (jq_temp_heat); sem dado, agua normal. */
+        jq_care_scene_start_banho(
+            &s_care_scene, &s_banho, s_jq.needs.hygiene,
+            s_wx_ok && jq_temp_heat(s_wx.temp_c) > 0.0f);
+    } else if (KIND[i] == JQ_CARE_SCENE_DORMIR) {
+        /* Entra acordado na cama (abajur aceso) ou retomando o
+         * sono/resmungos da sessao; dormir e gesto, nao entrada. */
+        jq_care_scene_start_dormir(&s_care_scene, &s_dormir,
+                                   s_jq.sleeping);
     } else {
         jq_care_scene_start(&s_care_scene, KIND[i]);
     }
     s_care_scene_start = s_t;
-    if (KIND[i] == JQ_CARE_SCENE_DORMIR && !s_jq.sleeping) {
-        jq_event(&s_jq, JQ_EV_SLEEP, 0);
-        s_fx = i; s_fx_start = s_t;
-        pet_save();
-    }
     goto_page(care_scene_page(KIND[i]));
 }
 /* Aplica o resultado de um toque/esfregada na cena: recompensa uma
@@ -1032,15 +1070,70 @@ static void care_scene_apply(int act) {
         if (s_cfg_haptics) juquinha_vibrate(100);
         pet_save();
     }
-    if ((act & JQ_CARE_ACT_REWARD)
-        && s_care_scene.kind != JQ_CARE_SCENE_COMER) {
+    if (s_care_scene.kind == JQ_CARE_SCENE_BANHO) {
+        if ((act & JQ_CARE_ACT_WASH) && s_care_scene.banho_gain > 0) {
+            /* limpeza gradual: so os pontos deste gesto, sem o
+             * JQ_EV_BATH (=100) que segue intacto pra compat */
+            jq_event(&s_jq, JQ_EV_SCRUB,
+                     (uint32_t)s_care_scene.banho_gain);
+            pet_save();
+        }
+        if (act & JQ_CARE_ACT_STAGE) {
+            care_play_sound(JQ_SND_POP);
+            if (s_cfg_haptics) juquinha_vibrate(30);
+        }
+        if (act & JQ_CARE_ACT_SHAKE) {
+            care_play_sound(JQ_SND_WIN);
+            if (s_cfg_haptics) juquinha_vibrate(45);
+        }
+        if (act & JQ_CARE_ACT_FLEE) {
+            care_play_sound(JQ_SND_CLICK);
+            if (s_cfg_haptics) juquinha_vibrate(30);
+        }
+        if (act & JQ_CARE_ACT_BATH_REFUSE) {
+            jq_event(&s_jq, JQ_EV_BATH_REFUSE, 0); /* -5 humor */
+            care_play_sound(JQ_SND_BUZZ);
+            if (s_cfg_haptics) juquinha_vibrate(100);
+            pet_save();
+        }
+        if (act & JQ_CARE_ACT_WIGGLE) care_play_sound(JQ_SND_CLICK);
+        if (act & JQ_CARE_ACT_REWARD) { /* sacudida acabou: cheiroso */
+            s_fx = 1; s_fx_start = s_t;
+            care_play_sound(JQ_SND_WIN);
+            pet_save();
+        }
+        jq_banho_session_save(&s_care_scene, &s_banho);
+    } else if ((act & JQ_CARE_ACT_REWARD)
+               && s_care_scene.kind != JQ_CARE_SCENE_COMER) {
         static const int CARE_I[4] = { 0, 1, 4, 5 };
         int i = CARE_I[s_care_scene.kind];
         jq_event(&s_jq, CARE[i].ev, 0);
         s_fx = i; s_fx_start = s_t;
         pet_save();
     }
-    if ((act & JQ_CARE_ACT_WAKE) && s_jq.sleeping) {
+    if (s_care_scene.kind == JQ_CARE_SCENE_DORMIR) {
+        if (act & JQ_CARE_ACT_LIGHT) care_play_sound(JQ_SND_CLICK);
+        if (act & JQ_CARE_ACT_BLANKET) care_play_sound(JQ_SND_POP);
+        if (act & JQ_CARE_ACT_GRUMBLE) {
+            care_play_sound(JQ_SND_BUZZ);
+            if (s_cfg_haptics) juquinha_vibrate(30);
+        }
+        if (act & JQ_CARE_ACT_WAKE_ANGRY) {
+            /* evento separado: puto e -10 de humor so energia < 50 */
+            jq_event(&s_jq, JQ_EV_WAKE_ANGRY, 0);
+            care_play_sound(JQ_SND_BUZZ);
+            if (s_cfg_haptics) juquinha_vibrate(100);
+            pet_save();
+        } else if ((act & JQ_CARE_ACT_SLEEP) && !s_jq.sleeping) {
+            jq_event(&s_jq, JQ_EV_SLEEP, 0); /* coberto + escuro */
+            s_fx = 5; s_fx_start = s_t;
+            pet_save();
+        } else if ((act & JQ_CARE_ACT_WAKE) && s_jq.sleeping) {
+            jq_event(&s_jq, JQ_EV_SLEEP, 0); /* acordou de leve */
+            pet_save();
+        }
+        jq_dormir_session_save(&s_care_scene, &s_dormir);
+    } else if ((act & JQ_CARE_ACT_WAKE) && s_jq.sleeping) {
         jq_event(&s_jq, JQ_EV_SLEEP, 0); /* alterna: acorda */
         pet_save();
     }
@@ -1300,33 +1393,168 @@ static void ensure_init(void) {
                     s_last_trio[k] = (int)s_care_scene.plates[k];
             }
             if (kind == JQ_CARE_SCENE_BANHO) {
-                s_care_scene.progress = 65;
-                /* espuma alta nas laterais/embaixo, rosto aparecendo */
+                /* Estado forcado p/ screenshot (JQ_SIM_BANHO); sem
+                 * ele, esfregando com espuma como antes. */
+                const char *bn = getenv("JQ_SIM_BANHO");
                 static const uint8_t FOAM_SEED[JQ_BATH_FOAM_ROWS]
                                               [JQ_BATH_FOAM_COLS] = {
                     {2,0,0,0,0,0,0,2}, {3,2,0,0,0,0,2,3},
                     {3,3,1,0,0,1,3,3}, {3,3,2,2,2,2,3,3},
                     {3,3,3,3,3,3,3,3} };
-                for (int r = 0; r < JQ_BATH_FOAM_ROWS; r++)
-                    for (int c = 0; c < JQ_BATH_FOAM_COLS; c++)
-                        s_care_scene.foam[r][c] = FOAM_SEED[r][c];
-                jq_care_bath_brush(&s_care_scene, 142, 118, 1);
-                static const int BUB[6][4] = { {70,96,5,1}, {96,76,4,1},
-                    {164,88,6,1}, {186,120,4,1}, {52,132,4,1},
-                    {120,64,5,2} }; /* ultima estourando: ploc */
-                for (int i = 0; i < 6; i++) {
-                    s_care_scene.bubbles[i].x = BUB[i][0];
-                    s_care_scene.bubbles[i].y = BUB[i][1];
-                    s_care_scene.bubbles[i].r = BUB[i][2];
-                    s_care_scene.bubbles[i].state = BUB[i][3];
-                    s_care_scene.bubbles[i].age_ms = 90;
+                memset(&s_banho, 0, sizeof s_banho);
+                s_jq.needs.hygiene = 45;
+                jq_care_scene_start_banho(&s_care_scene, &s_banho,
+                                          s_jq.needs.hygiene, 0);
+                if (bn && !strcmp(bn, "sujo")) {
+                    s_jq.needs.hygiene = 32;
+                    jq_care_scene_start_banho(&s_care_scene, &s_banho,
+                                              32, 0);
+                } else if (bn && !strcmp(bn, "descuidado")) {
+                    s_jq.needs.hygiene = 12;
+                    jq_care_scene_start_banho(&s_care_scene, &s_banho,
+                                              12, 0);
+                } else if (bn && !strcmp(bn, "enxaguando")) {
+                    s_jq.needs.hygiene = 68;
+                    jq_care_scene_start_banho(&s_care_scene, &s_banho,
+                                              20, 0);
+                    s_care_scene.banho_stage = JQ_BANHO_ENXAGUAR;
+                    s_care_scene.banho_scrub_work = JQ_BANHO_SCRUB_WORK;
+                    s_care_scene.rinse_ms = 300;
+                    s_care_scene.banho_tool = JQ_BANHO_TOOL_CHUVEIRO;
+                    s_care_scene.banho_tool_x = 126;
+                    s_care_scene.banho_tool_y = 88;
+                } else if (bn && !strcmp(bn, "frio")) {
+                    s_jq.needs.hygiene = 68;
+                    jq_care_scene_start_banho(&s_care_scene, &s_banho,
+                                              20, 1);
+                    s_care_scene.banho_stage = JQ_BANHO_ENXAGUAR;
+                    s_care_scene.banho_scrub_work = JQ_BANHO_SCRUB_WORK;
+                    s_care_scene.rinse_ms = 300;
+                    s_care_scene.banho_tool = JQ_BANHO_TOOL_CHUVEIRO;
+                    s_care_scene.banho_tool_x = 126;
+                    s_care_scene.banho_tool_y = 88;
+                } else if (bn && !strcmp(bn, "secando")) {
+                    s_jq.needs.hygiene = 86;
+                    jq_care_scene_start_banho(&s_care_scene, &s_banho,
+                                              20, 0);
+                    s_care_scene.banho_stage = JQ_BANHO_SECAR;
+                    s_care_scene.banho_dry_work = 54;
+                    s_care_scene.banho_wet = 55;
+                    s_care_scene.banho_tool = JQ_BANHO_TOOL_TOALHA;
+                    s_care_scene.banho_tool_x = 102;
+                    s_care_scene.banho_tool_y = 104;
+                } else if (bn && !strcmp(bn, "sacudindo")) {
+                    s_jq.needs.hygiene = 100;
+                    jq_care_scene_start_banho(&s_care_scene, &s_banho,
+                                              20, 0);
+                    s_care_scene.banho_stage = JQ_BANHO_SACUDIR;
+                    s_care_scene.banho_shake_ms = 520;
+                    s_care_scene.banho_wet = 0;
+                } else if (bn && !strcmp(bn, "cheiroso")) {
+                    s_jq.needs.hygiene = 100;
+                    jq_care_scene_start_banho(&s_care_scene, &s_banho,
+                                              20, 0);
+                    s_care_scene.banho_stage = JQ_BANHO_PRONTO;
+                    s_care_scene.done = 1;
+                    s_care_scene.rewarded = 1;
+                    s_care_scene.banho_wet = 0;
+                } else if (bn && !strcmp(bn, "recusa")) {
+                    s_jq.needs.hygiene = 96;
+                    jq_care_scene_start_banho(&s_care_scene, &s_banho,
+                                              96, 0);
+                    s_care_scene.banho_refused_once = 1;
+                    s_care_scene.banho_penalized = 1;
+                    s_care_scene.banho_refuse_ms = 300;
+                } else { /* esfregando (padrao) */
+                    s_care_scene.banho_scrub_work = 120;
+                    s_care_scene.banho_tool = JQ_BANHO_TOOL_ESCOVA;
+                    s_care_scene.banho_tool_x = 142;
+                    s_care_scene.banho_tool_y = 118;
+                    jq_care_bath_brush(&s_care_scene, 142, 118, 1);
                 }
+                if (!bn || !strcmp(bn, "esfregando")
+                    || !strcmp(bn, "enxaguando") || !strcmp(bn, "frio")) {
+                    /* espuma alta nas laterais/embaixo, rosto visivel;
+                     * no enxague, metade ja derreteu */
+                    int rinse = s_care_scene.banho_stage
+                                == JQ_BANHO_ENXAGUAR;
+                    for (int r = 0; r < JQ_BATH_FOAM_ROWS; r++)
+                        for (int c = 0; c < JQ_BATH_FOAM_COLS; c++) {
+                            int lvl = FOAM_SEED[r][c];
+                            if (rinse && lvl > 1) lvl--;
+                            if (rinse && c >= 3 && c <= 4 && r < 3)
+                                lvl = 0;
+                            s_care_scene.foam[r][c] = (uint8_t)lvl;
+                        }
+                    s_care_scene.banho_foam_start =
+                        jq_banho_foam_total(&s_care_scene) + (rinse ? 18 : 0);
+                    static const int BUB[6][4] = {
+                        {70,96,5,1}, {96,76,4,1}, {164,88,6,1},
+                        {186,120,4,1}, {52,132,4,1}, {120,64,5,2} };
+                    for (int i = 0; i < 6; i++) {
+                        s_care_scene.bubbles[i].x = BUB[i][0];
+                        s_care_scene.bubbles[i].y = BUB[i][1];
+                        s_care_scene.bubbles[i].r = BUB[i][2];
+                        s_care_scene.bubbles[i].state = BUB[i][3];
+                        s_care_scene.bubbles[i].age_ms = 90;
+                    }
+                }
+                jq_banho_update_progress(&s_care_scene);
+                jq_banho_session_save(&s_care_scene, &s_banho);
             }
             if (kind == JQ_CARE_SCENE_SAUDE) {
                 s_care_scene.progress = 100;
                 s_care_scene.done = 1; s_care_scene.rewarded = 1;
             }
-            if (kind == JQ_CARE_SCENE_DORMIR) s_jq.sleeping = 1;
+            if (kind == JQ_CARE_SCENE_DORMIR) {
+                /* Estado forcado p/ screenshot (JQ_SIM_DORMIR);
+                 * sem ele, dormindo sonhando com osso. */
+                const char *dm = getenv("JQ_SIM_DORMIR");
+                s_jq.needs.energy = 46;
+                s_dormir.initialized = 1;
+                s_dormir.light_on = 0; s_dormir.covered = 1;
+                s_dormir.messy = 0; s_dormir.grumbles = 0;
+                s_dormir.grumble_idle_ms = 0;
+                s_dormir.dream = JQ_DREAM_OSSO;
+                s_dormir.last_dream = -1;
+                s_dormir.dream_ms = JQ_DORMIR_DREAM_SHOW_MS + 600;
+                s_jq.sleeping = 1;
+                if (dm && !strcmp(dm, "acordado")) {
+                    s_dormir.light_on = 1; s_dormir.covered = 0;
+                    s_jq.sleeping = 0; s_jq.needs.energy = 42;
+                } else if (dm && !strcmp(dm, "apagada")) {
+                    s_dormir.covered = 0; s_jq.sleeping = 0;
+                    s_jq.needs.energy = 42;
+                } else if (dm && !strcmp(dm, "dormindo")) {
+                    s_dormir.dream_ms = 1200; /* ainda no Zzz */
+                } else if (dm && !strcmp(dm, "sonho-bola")) {
+                    s_dormir.dream = JQ_DREAM_BOLA;
+                } else if (dm && !strcmp(dm, "sonho-jabuticaba")) {
+                    s_dormir.dream = JQ_DREAM_JABUTICABA;
+                } else if (dm && !strcmp(dm, "resmungo")) {
+                    s_dormir.grumbles = 1;
+                    s_dormir.dream_ms = 1200;
+                } else if (dm && !strcmp(dm, "puto")) {
+                    s_jq.needs.energy = 38; /* selo -10 HUMOR */
+                } else if (dm && !strcmp(dm, "bocejo")) {
+                    s_dormir.light_on = 1; s_dormir.covered = 0;
+                    s_jq.sleeping = 0; s_jq.needs.energy = 12;
+                } /* sonho-osso: padrao acima */
+                jq_care_scene_start_dormir(&s_care_scene, &s_dormir,
+                                           s_jq.sleeping);
+                if (dm && !strcmp(dm, "resmungo"))
+                    s_care_scene.grumble_ms = 250;
+                if (dm && !strcmp(dm, "puto")) {
+                    s_care_scene.grumbles = 2;
+                    jq_care_dormir_tap_dog(&s_care_scene,
+                                           s_jq.needs.energy);
+                    s_care_scene.wake_ms = 300;
+                    s_jq.sleeping = 0;
+                    jq_dormir_session_save(&s_care_scene, &s_dormir);
+                }
+                if (dm && !strcmp(dm, "bocejo"))
+                    s_care_scene.yawn_ms = 950; /* abre no avanco do sim */
+            }
         }
         goto_page(p);
         const char *anim = getenv("JQ_SIM_AOD_ANIM");
@@ -1717,35 +1945,44 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
         return;
     }
     if (care_scene_is_page(s_page)) {
-        static int scrub_x, scrub_y;
         if (phase == 0 && in_circle(lx, ly, 116, 214, 14)) {
             goto_page(PAGE_CUIDAR); /* voltar: dormir continua dormindo */
             return;
         }
         if (s_page == PAGE_DORMIR) {
-            if (phase == 0) care_scene_apply(jq_care_scene_tap(&s_care_scene));
+            /* 3 opcoes: cordinha, cobertor, Juquinha (+ voltar).
+             * Acordou puto: toque volta pra Cuidar. */
+            if (s_care_scene.wake_ms >= 0) {
+                if (phase == 0)
+                    care_scene_apply(jq_care_scene_tap(&s_care_scene));
+            } else if (phase == 0) {
+                jq_care_dormir_press(&s_care_scene, lx, ly);
+            } else if (phase == 1) {
+                jq_care_dormir_move(&s_care_scene, lx, ly);
+            } else if (phase == 2 && s_care_scene.dormir_drag) {
+                care_scene_apply(jq_care_dormir_release(
+                    &s_care_scene, lx, ly, s_jq.needs.energy));
+            }
             return;
         }
         if (s_page == PAGE_BANHO) {
-            int zone = (lx >= 34 && lx <= 198 && ly >= 62 && ly <= 212);
+            /* 3 ferramentas do cenario (+ voltar): escova esfrega,
+             * chuveirinho enxagua, toalha seca, na ordem da etapa.
+             * Cheiroso: toque volta, mas pegar a escova e a
+             * tentativa que faz ele fugir/recusar. */
             if (phase == 0) {
-                scrub_x = lx; scrub_y = ly;
-                if (s_care_scene.done) {
+                if (s_care_scene.done
+                    && jq_banho_tool_at(lx, ly) != JQ_BANHO_TOOL_ESCOVA)
                     care_scene_apply(jq_care_scene_tap(&s_care_scene));
-                } else if (jq_care_bath_pop_at(&s_care_scene, lx, ly)) {
-                    care_play_sound(JQ_SND_POP); /* ploc */
-                } else if (zone) {
-                    jq_care_bath_brush(&s_care_scene, lx, ly, 1);
-                    care_scene_apply(jq_care_scene_tap(&s_care_scene));
-                }
-            } else if (phase == 1 && zone) {
-                int dx = lx - scrub_x, dy = ly - scrub_y;
-                int d = (int)sqrtf((float)(dx * dx + dy * dy));
-                scrub_x = lx; scrub_y = ly;
-                jq_care_bath_brush(&s_care_scene, lx, ly, 1);
-                if (d > 0) care_scene_apply(jq_care_scene_scrub(&s_care_scene, d));
+                else
+                    care_scene_apply(jq_care_banho_press(
+                        &s_care_scene, lx, ly, s_jq.needs.hygiene));
+            } else if (phase == 1) {
+                care_scene_apply(jq_care_banho_move(
+                    &s_care_scene, lx, ly, s_jq.needs.hygiene));
             } else if (phase == 2) {
-                jq_care_bath_brush(&s_care_scene, lx, ly, 0);
+                care_scene_apply(jq_care_banho_release(&s_care_scene,
+                                                       lx, ly));
             }
             return;
         }
@@ -1783,6 +2020,15 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
             if (dx * dx + dy * dy < 22 * 22) {
                 /* dormindo, so o botao DORMIR (acordar) responde */
                 if (s_jq.sleeping && CARE[i].ev != JQ_EV_SLEEP) return;
+                if ((CARE[i].ev == JQ_EV_PLAY || CARE[i].ev == JQ_EV_STUDY)
+                    && jq_dormir_too_tired(s_jq.needs.energy)) {
+                    /* energia < 20: boceja e recusa, convida a dormir */
+                    s_care_refuse_text = CARE[i].ev == JQ_EV_PLAY
+                        ? "SEM BRINCAR" : "SEM ESTUDAR";
+                    s_care_refuse_until = s_t + 2.2f;
+                    care_play_sound(JQ_SND_BUZZ);
+                    return;
+                }
                 if (CARE[i].ev == JQ_EV_PLAY || CARE[i].ev == JQ_EV_STUDY) {
                     uint32_t seed = now ^ (uint32_t)time(NULL);
                     s_rewarded = 0;
@@ -1939,6 +2185,72 @@ static void face_update(uint32_t dt_ms) {
             s_face.curve = 1.0f;
         } else if (s_care_scene.done) {
             s_face.happy = 1.0f; s_face.blush = 1.0f;
+        }
+    }
+    if (s_page == PAGE_DORMIR) { /* rosto da cena Dormir */
+        if (s_care_scene.wake_ms >= 0) { /* acordou puto */
+            s_face.open = 0.85f; s_face.happy = 0.0f;
+            s_face.brow = -1.0f; s_face.curve = -1.0f;
+            s_face.mouth = 0.5f; s_face.blush = 0.2f;
+        } else if (s_care_scene.grumble_ms >= 0) { /* resmungo */
+            s_face.open = 0.12f; s_face.happy = 0.0f;
+            s_face.brow = -0.9f; s_face.curve = -0.6f;
+            s_face.mouth = 0.25f;
+        } else if (jq_dormir_sleeping(&s_care_scene)) {
+            s_face.open = 0.0f; s_face.happy = 0.0f;
+            s_face.brow = 0.0f; s_face.curve = 0.2f;
+            s_face.mouth = 0.15f; s_face.blush = 0.8f;
+        } else { /* acordado na cama: sonolento, boceja se cansado */
+            s_face.open = 0.38f; s_face.happy = 0.0f;
+            s_face.brow = 0.2f; s_face.curve = 0.0f;
+            s_face.mouth = 0.1f;
+            if (jq_dormir_too_tired(s_jq.needs.energy)) {
+                float y = s_care_scene.yawn_ms / 3600.0f;
+                float open = y < 0.25f ? 0.0f
+                    : y < 0.55f ? (y - 0.25f) / 0.30f
+                    : y < 0.75f ? 1.0f - (y - 0.55f) / 0.20f : 0.0f;
+                if (open > 0.0f) {
+                    s_face.mouth = open;
+                    s_face.open = 0.38f - 0.26f * open;
+                }
+            }
+        }
+    }
+    if (s_page == PAGE_BANHO) { /* rosto da cena Banho */
+        if (s_care_scene.banho_refuse_ms >= 0) { /* DE NOVO? */
+            s_face.open = 0.5f; s_face.happy = 0.0f;
+            s_face.brow = -1.0f; s_face.curve = -1.0f;
+            s_face.mouth = 0.3f; s_face.gaze_x = 1.0f;
+            s_face.blush = 0.2f;
+        } else if (s_care_scene.banho_flee_ms >= 0) { /* fugindo */
+            s_face.open = 0.9f; s_face.happy = 0.0f;
+            s_face.brow = -0.6f; s_face.curve = -0.6f;
+            s_face.mouth = 0.45f; s_face.gaze_x = -1.0f;
+        } else if (s_care_scene.banho_stage == JQ_BANHO_SACUDIR
+                   || s_care_scene.banho_stage == JQ_BANHO_PRONTO
+                   || s_care_scene.banho_cold) {
+            s_face.open = 0.85f; s_face.happy = 1.0f;
+            s_face.blush = 1.0f; s_face.curve = 1.0f;
+            s_face.mouth = 0.55f;
+        } else if (jq_banho_dirty(s_jq.needs.hygiene)) {
+            s_face.open = 0.42f; s_face.happy = 0.0f;
+            s_face.brow = 0.5f; s_face.curve = -0.7f;
+            s_face.mouth = 0.08f;
+        } else { /* tomando banho, contente */
+            s_face.open = 0.8f; s_face.happy = 0.7f;
+            s_face.blush = 0.8f; s_face.curve = 0.7f;
+            s_face.mouth = 0.3f;
+        }
+    }
+    if (s_page == PAGE_CUIDAR && !s_jq.sleeping
+        && jq_dormir_too_tired(s_jq.needs.energy)) { /* bocejo */
+        float y = fmodf(s_t, 3.6f) / 3.6f;
+        float open = y < 0.25f ? 0.0f
+            : y < 0.55f ? (y - 0.25f) / 0.30f
+            : y < 0.75f ? 1.0f - (y - 0.55f) / 0.20f : 0.0f;
+        if (open > 0.0f) {
+            s_face.mouth = open;
+            s_face.open = 0.4f - 0.28f * open;
         }
     }
     float ph = fmodf(s_t, 3.7f); /* piscada: fecha e abre em 0,2 s */
@@ -2319,7 +2631,12 @@ void muse_pixel_render(const muse_pose_t *p) {
         if (s_page == PAGE_HOME && s_env == ENV_DIA && ((int)(p->t * 2) % 14) < 3
             && s_dog == D_NEUTRO) s_dog = D_FELIZ;
         if (care_scene_is_page(s_page)) /* expressao da cena */
-            s_dog = s_page == PAGE_DORMIR ? D_SONO
+            s_dog = s_page == PAGE_DORMIR
+                        ? (s_care_scene.wake_ms >= 0 ? D_PUTO
+                           : jq_dormir_sleeping(&s_care_scene)
+                                 || s_care_scene.grumble_ms >= 0
+                                 || jq_dormir_too_tired(s_jq.needs.energy)
+                               ? D_SONO : D_NEUTRO)
                   : s_page == PAGE_SAUDE && s_care_scene.done ? D_SARCASTICO
                   : s_page == PAGE_COMER
                         && (s_care_scene.belly_ms >= 0
@@ -2327,6 +2644,16 @@ void muse_pixel_render(const muse_pose_t *p) {
                   : s_page == PAGE_COMER && s_care_scene.drag_slot >= 0
                         ? D_OUVINDO /* orelha em pe seguindo a comida */
                   : s_page == PAGE_COMER && !s_care_scene.done ? D_FOME
+                  : s_page == PAGE_BANHO
+                        && (s_care_scene.banho_refuse_ms >= 0
+                            || s_care_scene.banho_flee_ms >= 0) ? D_PUTO
+                  : s_page == PAGE_BANHO
+                        && s_care_scene.banho_stage == JQ_BANHO_SACUDIR
+                        ? D_OUVINDO /* orelhas em pe sacudindo */
+                  : s_page == PAGE_BANHO
+                        && jq_banho_dirty(s_jq.needs.hygiene)
+                        && s_care_scene.banho_stage == JQ_BANHO_ESFREGAR
+                        ? D_SONO /* abatido de sujo */
                   : D_FELIZ;
     }
     if ((s_page == PAGE_ESCUTA || s_page == PAGE_RESPONDENDO)
@@ -3970,6 +4297,17 @@ static int face_overlay(int sx, int sy, uint16_t *out) {
 }
 
 static int care_overlay(int lx, int ly, uint16_t *out) {
+    if (s_t < s_care_refuse_until) { /* recusa: energia baixa */
+        if (text_hit(s_care_refuse_text, 116, 30, 2, lx, ly)) {
+            *out = rgb565(255, 248, 235); return 1;
+        }
+        if (text_hit("DESCANSAR ANTES", 116, 44, 1, lx, ly)) {
+            *out = rgb565(255, 226, 140); return 1;
+        }
+        if (in_rrect(lx, ly, 48, 24, 184, 54, 9)) {
+            *out = rgb565(52, 44, 58); return 1;
+        }
+    }
     /* reacao da ultima acao */
     float k = s_t - s_fx_start;
     if (s_fx >= 0 && k >= 0.0f && k < 2.5f) {
@@ -4242,30 +4580,56 @@ static uint16_t bathroom_pixel(int lx, int ly) {
         px = rgb565(245, 250, 252);
         if (in_rrect(lx, ly, 180, 32, 216, 74, 5)) {
             px = rgb565(190, 232, 248);
-            if (in_circle(lx, ly, 206, 44, 9)) px = rgb565(255, 240, 170);
+            if (in_circle(lx, ly, 206, 44, s_care_scene.banho_cold ? 13 : 9))
+                px = rgb565(255, 240, 170); /* sol forte no calor */
             if (lx == 198 || ly == 53) px = rgb565(245, 250, 252);
         }
         if (ly >= 74) px = rgb565(200, 226, 232);
     }
     if (in_circle(lx, ly, 188, 78, 6)) px = rgb565(90, 190, 120); /* plantinha */
-    /* toalha pendurada a esquerda */
+    /* toalha pendurada a esquerda (ferramenta da etapa secar:
+     * destacada com moldura dourada, esmaecida nas outras, fora
+     * do varal enquanto arrasta) */
     if (lx >= 12 && lx < 56 && ly >= 104 && ly <= 106) px = rgb565(150, 150, 160);
-    if (in_rrect(lx, ly, 16, 106, 52, 150, 5)) {
+    if (s_care_scene.banho_tool != JQ_BANHO_TOOL_TOALHA
+        && in_rrect(lx, ly, 16, 106, 52, 150, 5)) {
         px = rgb565(255, 170, 195);
         if (lx >= 30 && lx < 38) px = rgb565(255, 205, 220); /* dobra */
         if (ly >= 140) px = ((lx / 6) & 1) ? rgb565(255, 255, 255)
                                            : rgb565(255, 120, 160);
+        if (!jq_banho_tool_highlighted(&s_care_scene, JQ_BANHO_TOOL_TOALHA))
+            px = dim565(px, 72);
     }
-    /* chuveiro a direita, pingando */
+    if (jq_banho_tool_highlighted(&s_care_scene, JQ_BANHO_TOOL_TOALHA)
+        && s_care_scene.banho_tool != JQ_BANHO_TOOL_TOALHA
+        && in_rrect(lx, ly, 13, 103, 55, 153, 7)
+        && !in_rrect(lx, ly, 16, 106, 52, 150, 5)
+        && ((lx + ly) / 5) % 2 == 0)
+        px = rgb565(255, 200, 70);
+    /* chuveirinho a direita (ferramenta da etapa enxaguar:
+     * destacado, esmaecido nas outras, fora do suporte enquanto
+     * arrasta, ligado pela mangueira desenhada na cena) */
     if (lx >= 208 && lx <= 212 && ly >= 80 && ly < 126) px = rgb565(170, 180, 190);
-    if (ly >= 80 && ly <= 84 && lx >= 190 && lx <= 212) px = rgb565(170, 180, 190);
-    if (in_rrect(lx, ly, 178, 84, 204, 96, 6)) px = rgb565(200, 210, 220);
-    if (ly >= 94 && ly <= 97 && lx >= 180 && lx <= 202) px = rgb565(140, 155, 170);
-    for (int i = 0; i < 4; i++) { /* gotinhas caindo */
-        int dx = 183 + i * 6;
-        int fall = (ly + (int)(s_t * 46.0f) + i * 7) % 13;
-        if (lx == dx && ly >= 100 && ly < 152 && fall < 6)
-            px = rgb565(120, 205, 250);
+    if (s_care_scene.banho_tool != JQ_BANHO_TOOL_CHUVEIRO) {
+        int dim = !jq_banho_tool_highlighted(&s_care_scene,
+                                             JQ_BANHO_TOOL_CHUVEIRO);
+        if (ly >= 80 && ly <= 84 && lx >= 190 && lx <= 212)
+            px = dim565(rgb565(170, 180, 190), dim ? 72 : 100);
+        if (in_rrect(lx, ly, 178, 84, 204, 96, 6))
+            px = dim565(rgb565(200, 210, 220), dim ? 72 : 100);
+        if (ly >= 94 && ly <= 97 && lx >= 180 && lx <= 202)
+            px = dim565(rgb565(140, 155, 170), dim ? 72 : 100);
+        if (!dim)
+            for (int i = 0; i < 4; i++) { /* gotinhas caindo */
+                int dx = 183 + i * 6;
+                int fall = (ly + (int)(s_t * 46.0f) + i * 7) % 13;
+                if (lx == dx && ly >= 100 && ly < 152 && fall < 6)
+                    px = rgb565(120, 205, 250);
+            }
+        if (!dim && in_rrect(lx, ly, 175, 81, 207, 100, 7)
+            && !in_rrect(lx, ly, 178, 84, 204, 96, 6)
+            && ((lx + ly) / 5) % 2 == 0)
+            px = rgb565(255, 200, 70); /* moldura da etapa */
     }
     /* pia a esquerda, atras da banheirinha */
     if (fg_ellipse_n(lx, ly, 24, 162, 24, 11) <= 1.0f) {
@@ -4460,8 +4824,30 @@ static uint16_t care_scene_pixel(int lx, int ly) {
             || (dx - ay >= -5 && dx - ay <= -4 && ay <= 4) ? WHITE : DARK;
     }
     const char *title = s_page == PAGE_COMER ? "COMER"
-                      : s_page == PAGE_BANHO ? "BANHO"
-                      : s_page == PAGE_SAUDE ? "SAUDE" : "BOA NOITE";
+                      : s_page == PAGE_BANHO
+                        ? (s_care_scene.banho_refuse_ms >= 0
+                               || s_care_scene.banho_flee_ms >= 0
+                               ? "JA LIMPO!"
+                           : s_care_scene.banho_stage == JQ_BANHO_PRONTO
+                               ? "CHEIROSO"
+                           : s_care_scene.banho_stage == JQ_BANHO_SACUDIR
+                               ? "SACUDINDO!"
+                           : s_care_scene.banho_stage == JQ_BANHO_SECAR
+                               ? "SECANDO"
+                           : s_care_scene.banho_stage == JQ_BANHO_ENXAGUAR
+                               ? "ENXAGUANDO"
+                           : jq_banho_dirty(s_jq.needs.hygiene)
+                                 && s_care_scene.banho_scrub_work == 0
+                               ? "SUJO DEMAIS"
+                           : s_care_scene.banho_scrub_work > 0
+                               ? "ESFREGANDO" : "BANHO")
+                      : s_page == PAGE_SAUDE ? "SAUDE"
+                      : s_care_scene.wake_ms >= 0 ? "ACORDOU PUTO"
+                      : jq_dormir_dream_visible(&s_care_scene) ? "SONHANDO"
+                      : jq_dormir_sleeping(&s_care_scene)
+                            || !s_care_scene.light_on ? "BOA NOITE"
+                      : jq_dormir_too_tired(s_jq.needs.energy)
+                            ? "SEM DORMIR" : "DORMIR";
     const char *hint = s_page == PAGE_COMER
         ? (s_care_scene.belly_ms >= 0 ? "AI! -10 SAUDE"
            : s_care_scene.refuse_ms >= 0
@@ -4473,15 +4859,34 @@ static uint16_t care_scene_pixel(int lx, int ly) {
            : s_care_scene.angry_charme && !s_care_scene.charme_done
                  ? "HMPH.."
                  : "ARRASTA ATE A BOCA")
-        : s_care_scene.done
-        ? (s_page == PAGE_BANHO
-           ? (s_care_scene.rinse_ms >= 0
-              && s_care_scene.rinse_ms < JQ_BATH_RINSE_MS
-              ? "ENXAGUANDO" : "CHEIROSO")
-           : "ECA REMEDIO")
-        : s_page == PAGE_BANHO ? "ESFREGA COM A ESCOVA"
+        : s_page == PAGE_BANHO
+        ? (s_care_scene.banho_refuse_ms >= 0 ? "INSISTIU: -5 HUMOR"
+           : s_care_scene.banho_stage == JQ_BANHO_PRONTO
+                 && s_care_scene.banho_flee_ms < 0 ? ""
+           : s_care_scene.banho_flee_ms >= 0 ? "SAI ESPUMA!"
+           : s_care_scene.banho_stage == JQ_BANHO_SACUDIR ? "SPLASH!"
+           : s_care_scene.banho_stage == JQ_BANHO_SECAR
+                 ? "USA A TOALHA!"
+           : s_care_scene.banho_stage == JQ_BANHO_ENXAGUAR
+                 ? "ARRASTA O CHUVEIRO"
+           : jq_banho_foam_total(&s_care_scene) > 0 ? "FAZ ESPUMA!"
+           : "ESFREGA COM ESCOVA")
+        : s_care_scene.done && s_page != PAGE_DORMIR ? "ECA REMEDIO"
         : s_page == PAGE_SAUDE ? "TOQUE NO REMEDIO"
-        : "TOQUE PRA ACORDAR";
+        : s_care_scene.wake_ms >= 0 ? "3/3 TOQUES!"
+        : s_care_scene.grumble_ms >= 0
+              ? (s_care_scene.grumbles >= 2 ? "TOQUE 2/3 - RESMUNGA"
+                                            : "TOQUE 1/3 - RESMUNGA")
+        : jq_dormir_dream_visible(&s_care_scene)
+              ? jq_dream_name(s_care_scene.dream)
+        : jq_dormir_sleeping(&s_care_scene) ? "+2 ENERGIA / 2 MIN"
+        : jq_dormir_too_tired(s_jq.needs.energy) ? "ENERGIA BAIXA"
+        : s_care_scene.light_on && !s_care_scene.covered
+              ? "PUXA A CORDINHA"
+        : !s_care_scene.covered ? "ARRASTA O COBERTOR"
+        : "PUXA A CORDINHA";
+    if (night && in_rrect(lx, ly, 48, 24, 184, 58, 10))
+        px = blend565(px, rgb565(18, 16, 34), 62); /* placa da dica */
     if (scene_text(title, 116, 28, 2, lx, ly, &out)) return out;
     if (scene_text(hint, 116, 46, 1, lx, ly, &out)) return out;
     if (s_care_scene.done && s_page != PAGE_DORMIR
@@ -4703,21 +5108,81 @@ static uint16_t care_scene_pixel(int lx, int ly) {
         return px;
     }
     if (s_page == PAGE_BANHO) {
-        if (lx >= 76 && lx <= 156 && ly >= 60 && ly <= 65) /* espuma */
-            return lx - 76 <= 80 * s_care_scene.progress / 100
-                 ? rgb565(120, 210, 250) : DARK;
-        if (scene_dog(lx, ly, 62, 62, 108, &out)) px = out;
-        /* montinhos de espuma onde a escova passou (ficam na tela;
-         * no enxague vao derretendo) */
-        float rinse = s_care_scene.rinse_ms >= 0
-            ? (float)s_care_scene.rinse_ms / (float)JQ_BATH_RINSE_MS : 0.0f;
-        if (rinse > 1.0f) rinse = 1.0f;
+        /* Banho interativo: barra de limpeza (vermelha sujo
+         * demais, risco branco no 90 da recusa) + etapa 1/3. */
+        if (s_care_scene.banho_stage != JQ_BANHO_PRONTO
+            && lx >= 76 && lx <= 156 && ly >= 56 && ly <= 61) {
+            int hyg = s_jq.needs.hygiene;
+            if (hyg < 0) hyg = 0;
+            if (hyg > 100) hyg = 100;
+            px = lx - 76 <= 80 * hyg / 100
+                     ? (hyg < JQ_BANHO_DIRTY_BELOW ? rgb565(232, 70, 70)
+                        : hyg < 70 ? rgb565(245, 180, 70)
+                                   : rgb565(110, 205, 160))
+                     : DARK;
+            if (lx == 76 + 80 * JQ_BANHO_CLEAN_ABOVE / 100) px = WHITE;
+            return px;
+        }
+        {
+            const char *etapa = s_care_scene.banho_stage
+                                    == JQ_BANHO_ENXAGUAR ? "2/3"
+                                : s_care_scene.banho_stage
+                                    == JQ_BANHO_SECAR ? "3/3"
+                                : s_care_scene.banho_stage
+                                    == JQ_BANHO_ESFREGAR ? "1/3" : NULL;
+            if (etapa && scene_text(etapa, 64, 56, 1, lx, ly, &out))
+                return out;
+        }
+        /* Juquinha: foge da espuma, treme sacudindo, recua na
+         * recusa; manchinhas e cheiro conforme a sujeira. */
+        int dog_dx = 62, dog_dy = 62;
+        if (s_care_scene.banho_flee_ms >= 0) {
+            float k = s_care_scene.banho_flee_ms
+                      / (float)JQ_BANHO_FLEE_MS;
+            dog_dx -= (int)(20.0f * sinf(3.14159f * k));
+        }
+        if (s_care_scene.banho_refuse_ms >= 0) dog_dx -= 6;
+        if (s_care_scene.banho_stage == JQ_BANHO_SACUDIR
+            && s_care_scene.banho_shake_ms >= 0) {
+            dog_dx += (int)(4.0f * sinf(s_care_scene.banho_shake_ms
+                                        * 0.09f));
+            dog_dy -= (int)(3.0f * fabsf(sinf(s_care_scene.banho_shake_ms
+                                              * 0.045f)));
+        }
+        if (scene_dog(lx, ly, dog_dx, dog_dy, 108, &out)) px = out;
+        if (s_care_scene.banho_stage <= JQ_BANHO_ENXAGUAR
+            && s_jq.needs.hygiene < 70) {
+            static const int SPOT[8][3] = {
+                {86,96,6},{146,92,7},{104,128,5},{132,132,6},
+                {78,126,5},{154,124,5},{116,84,5},{96,146,6} };
+            int n = (70 - s_jq.needs.hygiene) / 8;
+            if (n > 8) n = 8;
+            for (int i = 0; i < n; i++)
+                if (fg_ellipse_n(lx, ly, SPOT[i][0] + dog_dx - 62,
+                                 SPOT[i][1], SPOT[i][2], SPOT[i][2] - 2)
+                    <= 1.0f)
+                    px = blend565(px, rgb565(110, 82, 52), 62);
+            if (s_jq.needs.hygiene < 35) /* linhinhas de cheiro */
+                for (int i = 0; i < 3; i++) {
+                    int cx = 58 + i * 8
+                           + (int)(3.0f * sinf(s_t * 3.0f + ly * 0.3f
+                                               + i * 2.0f));
+                    if (ly >= 84 && ly < 116 && lx >= cx - 1 && lx <= cx + 1)
+                        px = rgb565(130, 190, 110);
+                    cx = 160 + i * 8
+                       + (int)(3.0f * sinf(s_t * 3.0f + ly * 0.3f
+                                           + i * 2.0f + 1.0f));
+                    if (ly >= 84 && ly < 116 && lx >= cx - 1 && lx <= cx + 1)
+                        px = rgb565(130, 190, 110);
+                }
+        }
+        /* montinhos de espuma onde a escova passou (3 niveis; no
+         * enxague derretem de verdade, celula a celula) */
         for (int r = 0; r < JQ_BATH_FOAM_ROWS; r++)
             for (int c = 0; c < JQ_BATH_FOAM_COLS; c++) {
                 int lvl = s_care_scene.foam[r][c];
                 if (!lvl) continue;
-                int rad = (int)((5 + lvl * 3) * (1.0f - 0.75f * rinse));
-                if (rad < 2) continue;
+                int rad = 5 + lvl * 3;
                 int cx = jq_bath_foam_cx(c), cy = jq_bath_foam_cy(r);
                 if (in_circle(lx, ly, cx - rad / 2, cy + 2, rad * 2 / 3))
                     px = rgb565(205, 235, 252);
@@ -4749,31 +5214,125 @@ static uint16_t care_scene_pixel(int lx, int ly) {
                         px = rgb565(160, 220, 250);
             }
         }
-        if (in_rrect(lx, ly, 40, 150, 192, 206, 16)) { /* banheira */
+        /* gotinhas no pelo enquanto seca */
+        if (s_care_scene.banho_stage == JQ_BANHO_SECAR
+            && s_care_scene.banho_wet > 0) {
+            static const int WET[10][2] = {
+                {84,92},{104,80},{128,84},{148,96},{76,118},
+                {156,120},{92,132},{140,134},{116,104},{116,146} };
+            int n = s_care_scene.banho_wet / 10;
+            for (int i = 0; i < n && i < 10; i++) {
+                if (in_circle(lx, ly, WET[i][0], WET[i][1], 3)
+                    || in_tri(lx, ly, WET[i][0] - 3, WET[i][1],
+                              WET[i][0] + 3, WET[i][1],
+                              WET[i][0], WET[i][1] - 7))
+                    px = rgb565(120, 205, 250);
+            }
+        }
+        /* sacudida: arcos laterais + gotinhas em parabola */
+        if (s_care_scene.banho_stage == JQ_BANHO_SACUDIR
+            && s_care_scene.banho_shake_ms >= 0) {
+            float k = s_care_scene.banho_shake_ms
+                      / (float)JQ_BANHO_SHAKE_MS;
+            for (int side = 0; side < 2; side++) {
+                int cx = side ? 176 : 56;
+                if (fg_ring(lx, ly, cx, 112, 16, 1.8f) > 0.25f
+                    && ((lx + ly) / 6) % 2 == 0)
+                    px = rgb565(140, 215, 252);
+            }
+            for (int i = 0; i < 12; i++) {
+                float delay = i * 0.045f;
+                float t = (k - delay) / 0.55f;
+                if (t < 0.0f || t > 1.0f) continue;
+                int side = (i & 1) ? 1 : -1;
+                int cx = 116 + side * (26 + (int)(58.0f * t));
+                int cy = 96 - (int)(44.0f * t) + (int)(96.0f * t * t)
+                       + (i % 3) * 9;
+                if (in_circle(lx, ly, cx, cy, 3)
+                    || in_tri(lx, ly, cx - 3, cy, cx + 3, cy,
+                              cx, cy - 7))
+                    px = rgb565(120, 205, 250);
+            }
+        }
+        /* banheira: agua turva sujo, azul-gelo no calor */
+        if (in_rrect(lx, ly, 40, 150, 192, 206, 16)) {
             px = rgb565(245, 250, 255);
-            if (in_rrect(lx, ly, 48, 160, 184, 198, 12))
-                px = rgb565(110, 190, 240); /* agua */
+            if (in_rrect(lx, ly, 48, 160, 184, 198, 12)) {
+                px = s_care_scene.banho_cold ? rgb565(150, 225, 252)
+                     : s_jq.needs.hygiene < 40
+                           && s_care_scene.banho_stage
+                                  == JQ_BANHO_ESFREGAR
+                         ? rgb565(128, 164, 138) /* turva */
+                         : rgb565(110, 190, 240);
+                if (s_care_scene.banho_cold
+                    && ((lx + ly * 2) % 34) < 2)
+                    px = rgb565(215, 244, 252); /* reflexo gelado */
+                if (s_jq.needs.hygiene < 40
+                    && s_care_scene.banho_stage == JQ_BANHO_ESFREGAR
+                    && ((lx * 31 + ly * 57) % 29) == 0)
+                    px = rgb565(96, 128, 104); /* sujeirinha na agua */
+            }
             if (ly >= 196) px = rgb565(205, 225, 245);
         }
-        for (int i = 0; i < 7; i++) { /* espuma na borda */
-            int fx = 54 + i * 21, fy = 150 + ((i & 1) ? 3 : -2);
-            int rad = (int)(11 * (1.0f - 0.6f * rinse));
-            if (rad >= 3 && in_circle(lx, ly, fx, fy, rad)) px = WHITE;
-            else if (in_circle(lx, ly, fx - 3, fy - 3, 3))
-                px = rgb565(190, 230, 250);
+        {
+            int rim = s_care_scene.banho_stage == JQ_BANHO_PRONTO ? 6
+                    : s_care_scene.banho_stage == JQ_BANHO_SECAR ? 8
+                    : s_care_scene.banho_stage == JQ_BANHO_SACUDIR ? 7
+                    : 11;
+            for (int i = 0; i < 7; i++) { /* espuma na borda */
+                int fx = 54 + i * 21, fy = 150 + ((i & 1) ? 3 : -2);
+                if (in_circle(lx, ly, fx, fy, rim)) px = WHITE;
+                else if (in_circle(lx, ly, fx - 3, fy - 3, 3))
+                    px = rgb565(190, 230, 250);
+            }
         }
         if ((lx == 58 || lx == 174) && ly >= 206 && ly <= 212)
             px = DARK; /* pezinhos */
-        if (s_care_scene.done && rinse < 1.0f) { /* enxague: chuveirinho */
-            for (int i = 0; i < 16; i++) {
-                int dx = 52 + i * 9;
-                int fall = (ly + (int)(s_t * 130.0f) + i * 11) % 17;
-                if (lx == dx && ly >= 66 && ly < 196 && fall < 8)
-                    px = rgb565(140, 215, 252);
-            }
+        /* patinho de borracha boiando na borda da banheira */
+        {
+            int bob = (int)(2.0f * sinf(s_t * 2.4f));
+            int dx0 = 152, dy0 = 146 + bob;
+            if (in_tri(lx, ly, dx0 + 8, dy0 - 2, dx0 + 15, dy0 - 8,
+                       dx0 + 13, dy0 + 2))
+                px = rgb565(245, 200, 60); /* rabinho */
+            if (fg_ellipse_n(lx, ly, dx0, dy0, 12, 8) <= 1.0f)
+                px = rgb565(252, 214, 72); /* corpo */
+            if (fg_ellipse_n(lx, ly, dx0 + 2, dy0 + 1, 7, 4) <= 1.0f)
+                px = rgb565(240, 190, 56); /* asinha */
+            if (in_circle(lx, ly, dx0 - 8, dy0 - 9, 7))
+                px = rgb565(252, 214, 72); /* cabeca */
+            if (in_tri(lx, ly, dx0 - 20, dy0 - 8, dx0 - 13, dy0 - 11,
+                       dx0 - 13, dy0 - 5))
+                px = rgb565(245, 140, 50); /* bico */
+            if (in_circle(lx, ly, dx0 - 10, dy0 - 11, 2))
+                px = DARK; /* olhinho */
         }
-        if (s_care_scene.done && rinse >= 1.0f) { /* CHEIROSO brilhando */
-            for (int i = 0; i < 6; i++) {
+        /* selos na frente da banheira */
+        if (s_care_scene.banho_refuse_ms >= 0) {
+            if (in_rrect(lx, ly, 78, 172, 154, 190, 7))
+                px = rgb565(200, 40, 40);
+            if (scene_text("-5 HUMOR", 116, 177, 1, lx, ly, &out)
+                && out == WHITE)
+                px = WHITE;
+        } else if (jq_banho_dirty(s_jq.needs.hygiene)
+                   && s_care_scene.banho_stage == JQ_BANHO_ESFREGAR) {
+            if (in_rrect(lx, ly, 64, 172, 168, 190, 7))
+                px = rgb565(200, 40, 40);
+            if (scene_text("-2 SAUDE / 2 MIN", 116, 177, 1, lx, ly,
+                           &out)
+                && out == WHITE)
+                px = WHITE;
+        } else if (s_care_scene.banho_stage == JQ_BANHO_PRONTO
+                   && s_care_scene.banho_flee_ms < 0
+                   && s_care_scene.banho_refuse_ms < 0) {
+            if (in_rrect(lx, ly, 78, 172, 154, 190, 7))
+                px = rgb565(255, 200, 70);
+            if (scene_text("CHEIROSO", 116, 177, 1, lx, ly, &out)
+                && out == WHITE)
+                px = DARK;
+        }
+        if (s_care_scene.banho_stage == JQ_BANHO_PRONTO) {
+            for (int i = 0; i < 6; i++) { /* brilhos dourados */
                 float k = fmodf(s_t * 0.6f + i * 0.17f, 1.0f);
                 int cx = 52 + (i * 27) % 130, cy = 150 - (int)(70 * k);
                 int dx = lx - cx, dy = ly - cy;
@@ -4782,24 +5341,143 @@ static uint16_t care_scene_pixel(int lx, int ly) {
                     px = rgb565(255, 240, 160);
             }
         }
-        if (s_care_scene.brush_on && !s_care_scene.done) { /* escovinha */
-            int bx = s_care_scene.brush_x, by = s_care_scene.brush_y;
-            if (fg_seg(lx, ly, bx + 8, by - 8, bx + 24, by - 26, 5.0f) > 0.25f)
-                px = rgb565(255, 120, 160); /* cabo */
+        /* recusa: patinha barrando + X vermelho + vinheta */
+        if (s_care_scene.banho_refuse_ms >= 0) {
+            if (fg_ellipse_n(lx, ly, 152, 138, 13, 10) <= 1.0f)
+                px = rgb565(252, 238, 214);
+            for (int i = 0; i < 3; i++)
+                if (in_circle(lx, ly, 143 + i * 9, 128, 4))
+                    px = rgb565(252, 238, 214);
+            if (fg_seg(lx, ly, 142, 128, 162, 148, 2.6f) > 0.25f
+                || fg_seg(lx, ly, 142, 148, 162, 128, 2.6f) > 0.25f)
+                px = rgb565(232, 60, 60);
+            int dx = lx - 116, dy = ly - 116;
+            int d2 = dx * dx + dy * dy;
+            if (d2 > 102 * 102)
+                px = blend565(px, rgb565(200, 40, 40),
+                              d2 > 112 * 112 ? 70 : 40);
+        }
+        /* escovinha: arrastando segue o dedo; parada a direita da
+         * banheira, destacada na etapa 1 e esmaecida depois */
+        {
+            int dragging = s_care_scene.banho_tool
+                           == JQ_BANHO_TOOL_ESCOVA;
+            int bx = dragging ? s_care_scene.banho_tool_x
+                              : JQ_BANHO_BRUSH_X;
+            int by = dragging ? s_care_scene.banho_tool_y
+                              : JQ_BANHO_BRUSH_Y;
+            if (s_care_scene.banho_wiggle_tool == JQ_BANHO_TOOL_ESCOVA
+                && s_care_scene.banho_wiggle_ms >= 0)
+                bx += (int)(4.0f * sinf(s_care_scene.banho_wiggle_ms
+                                        * 0.05f));
+            int dim = !jq_banho_tool_highlighted(&s_care_scene,
+                                                 JQ_BANHO_TOOL_ESCOVA)
+                      && !dragging;
+            if (jq_banho_tool_highlighted(&s_care_scene,
+                                          JQ_BANHO_TOOL_ESCOVA)
+                && !dragging) {
+                int rr = 24 + (int)(2.0f * sinf(s_t * 4.0f));
+                if (fg_ring(lx, ly, bx, by, rr, 1.8f) > 0.25f
+                    && ((lx + ly) / 5) % 2 == 0)
+                    px = rgb565(255, 200, 70);
+            }
+            uint16_t cabo = dim565(rgb565(255, 120, 160), dim ? 72 : 100);
+            uint16_t base = dim565(rgb565(90, 170, 235), dim ? 72 : 100);
+            if (fg_seg(lx, ly, bx + 8, by - 8, bx + 24, by - 26, 5.0f)
+                > 0.25f)
+                px = cabo;
             if (in_circle(lx, ly, bx + 26, by - 28, 5))
-                px = rgb565(255, 170, 195); /* ponta do cabo */
-            if (fg_ellipse_n(lx, ly, bx, by, 17, 10) <= 1.0f)
-                px = rgb565(90, 170, 235);  /* base da escova */
+                px = dim565(rgb565(255, 170, 195), dim ? 72 : 100);
+            if (fg_ellipse_n(lx, ly, bx, by, 17, 10) <= 1.0f) px = base;
             for (int i = -3; i <= 3; i++) { /* cerdas */
                 int cx = bx + i * 4;
                 if (lx >= cx - 1 && lx <= cx + 1 && ly >= by + 6
                     && ly <= by + 15)
+                    px = dim565(WHITE, dim ? 72 : 100);
+            }
+            if (!dim && (in_circle(lx, ly, bx - 10, by - 8, 6)
+                         || in_circle(lx, ly, bx + 2, by - 11, 7)
+                         || in_circle(lx, ly, bx + 12, by - 7, 5)))
+                px = WHITE; /* espuminha na escova */
+        }
+        /* chuveirinho arrastando: mangueira flexivel da parede +
+         * cabeca com jatos derretendo a espuma */
+        if (s_care_scene.banho_tool == JQ_BANHO_TOOL_CHUVEIRO) {
+            int hx = s_care_scene.banho_tool_x;
+            int hy = s_care_scene.banho_tool_y;
+            for (int i = 0; i < 18; i++) { /* Bezier simples */
+                float t0 = i / 18.0f, t1 = (i + 1) / 18.0f;
+                float mx = 206.0f, my = 150.0f;
+                int x0 = (int)((1 - t0) * (1 - t0) * 210.0f
+                               + 2 * (1 - t0) * t0 * mx + t0 * t0 * hx);
+                int y0 = (int)((1 - t0) * (1 - t0) * 112.0f
+                               + 2 * (1 - t0) * t0 * my + t0 * t0 * hy);
+                int x1 = (int)((1 - t1) * (1 - t1) * 210.0f
+                               + 2 * (1 - t1) * t1 * mx + t1 * t1 * hx);
+                int y1 = (int)((1 - t1) * (1 - t1) * 112.0f
+                               + 2 * (1 - t1) * t1 * my + t1 * t1 * hy);
+                if (fg_seg(lx, ly, x0, y0, x1, y1, 2.6f) > 0.25f)
+                    px = rgb565(150, 165, 180);
+            }
+            if (in_rrect(lx, ly, hx - 14, hy - 8, hx + 14, hy + 4, 6))
+                px = rgb565(200, 210, 220);
+            if (ly >= hy + 2 && ly <= hy + 5 && lx >= hx - 12
+                && lx <= hx + 12)
+                px = rgb565(140, 155, 170);
+            if (fg_seg(lx, ly, hx + 8, hy - 6, hx + 16, hy - 16, 3.4f)
+                > 0.25f)
+                px = rgb565(170, 180, 190); /* cabo */
+            for (int i = 0; i < 6; i++) { /* jatos */
+                int dx = hx - 12 + i * 5;
+                int fall = (ly + (int)(s_t * 130.0f) + i * 11) % 15;
+                if (lx == dx && ly > hy + 5 && ly < hy + 52 && fall < 8)
+                    px = s_care_scene.banho_cold
+                             ? rgb565(170, 232, 255)
+                             : rgb565(120, 205, 250);
+            }
+        }
+        /* toalha arrastando: sai do varal e seca o pelo */
+        if (s_care_scene.banho_tool == JQ_BANHO_TOOL_TOALHA) {
+            int tx = s_care_scene.banho_tool_x;
+            int ty = s_care_scene.banho_tool_y;
+            if (in_rrect(lx, ly, tx - 22, ty - 18, tx + 22, ty + 20, 7)) {
+                px = rgb565(255, 170, 195);
+                if (lx >= tx - 4 && lx < tx + 4)
+                    px = rgb565(255, 205, 220); /* dobra */
+                if (ly >= ty + 10)
+                    px = ((lx / 6) & 1) ? rgb565(255, 255, 255)
+                                        : rgb565(255, 120, 160);
+                if (lx <= tx - 21 || lx >= tx + 21 || ly <= ty - 17)
+                    px = rgb565(230, 130, 165); /* contorno */
+            }
+        }
+        /* balaozinho de reacao */
+        {
+            const char *say = s_care_scene.banho_refuse_ms >= 0
+                                  ? "DE NOVO?"
+                              : s_care_scene.banho_flee_ms >= 0
+                                  ? "SAI ESPUMA!"
+                              : s_care_scene.banho_cold
+                                    && s_care_scene.banho_stage
+                                           == JQ_BANHO_ENXAGUAR
+                                  ? "DELICIA!"
+                              : NULL;
+            if (say) {
+                int bw = (int)strlen(say) * 4 + 14;
+                int bcx = s_care_scene.banho_flee_ms >= 0 ? 62 : 172;
+                int bcy = 66;
+                if (in_rrect(lx, ly, bcx - bw / 2, bcy, bcx + bw / 2,
+                             bcy + 18, 7)) {
+                    px = WHITE;
+                    if (scene_text(say, bcx, bcy + 5, 1, lx, ly, &out)
+                        && out == WHITE)
+                        px = s_care_scene.banho_refuse_ms >= 0
+                                 ? rgb565(200, 40, 40) : DARK;
+                }
+                if (in_tri(lx, ly, bcx - 8, bcy + 18, bcx + 2, bcy + 18,
+                           bcx - 14, bcy + 30))
                     px = WHITE;
             }
-            if (in_circle(lx, ly, bx - 10, by - 8, 6)
-                || in_circle(lx, ly, bx + 2, by - 11, 7)
-                || in_circle(lx, ly, bx + 12, by - 7, 5))
-                px = WHITE; /* espuminha na escova */
         }
         return px;
     }
@@ -4828,27 +5506,217 @@ static uint16_t care_scene_pixel(int lx, int ly) {
             }
         return px;
     }
-    /* DORMIR: quartinho escuro, caminha, cobertor e Zzz */
-    px = dim565(px, 55);
-    if (in_rrect(lx, ly, 42, 128, 190, 206, 12)) px = rgb565(92, 62, 44);
-    if (in_rrect(lx, ly, 50, 136, 182, 198, 10)) px = rgb565(238, 232, 220);
-    if (scene_dog(lx, ly, 72, 70, 88, &out)) px = dim565(out, 80);
-    if (in_rrect(lx, ly, 50, 146, 182, 198, 10)) { /* cobertor */
-        px = rgb565(74, 96, 168);
-        if (((lx / 16 + ly / 16) & 1) == 0) px = rgb565(92, 116, 190);
-        if (ly >= 146 && ly <= 154) px = rgb565(255, 226, 140);
+    /* DORMIR interativo: quarto com o abajur real de jq_bg_luzes
+     * (cupula x=179..213 y=96..121), cordinha por codigo, cama
+     * x=36..170, cobertor arrastavel, sonho em nuvem e resmungo. */
+    {
+        int light = s_care_scene.light_on;
+        int sleeping = jq_dormir_sleeping(&s_care_scene);
+        int angry = s_care_scene.wake_ms >= 0;
+        px = dim565(px, light ? 88 : 46);
+        /* halo quente do abajur aceso; apagado, cupula cinza-azul */
+        if (light) {
+            float halo = fg_ellipse_n(lx, ly, 196, 112, 46, 40);
+            if (halo <= 1.0f)
+                px = blend565(px, rgb565(255, 196, 110),
+                              (int)(34.0f * (1.0f - halo)));
+        } else if (lx >= 178 && lx <= 214 && ly >= 95 && ly <= 122) {
+            px = blend565(px, rgb565(70, 80, 104), 72);
+        }
+        /* cama + colchao + travesseiro */
+        if (in_rrect(lx, ly, 36, 128, 170, 206, 12))
+            px = dim565(rgb565(92, 62, 44), light ? 100 : 62);
+        if (in_rrect(lx, ly, 44, 136, 162, 198, 10))
+            px = dim565(rgb565(238, 232, 220), light ? 100 : 66);
+        if (fg_ellipse_n(lx, ly, 74, 140, 30, 10) <= 1.0f)
+            px = dim565(rgb565(250, 246, 238), light ? 100 : 70);
+        /* Juquinha (treme no resmungo, chacoalha acordando puto) */
+        int shake = s_care_scene.grumble_ms >= 0
+                        ? (int)(2.0f * sinf(s_care_scene.grumble_ms * 0.09f))
+                    : angry && s_care_scene.wake_ms < 700
+                        ? (int)(3.0f * sinf(s_care_scene.wake_ms * 0.07f))
+                        : 0;
+        if (scene_dog(lx, ly, 64 + shake, 70, 88, &out))
+            px = dim565(out, light ? 100 : 78);
+        if (!sleeping && !angry
+            && jq_dormir_too_tired(s_jq.needs.energy)) {
+            /* bocejo bem aberto, por cima da boquinha do rosto */
+            float y = s_care_scene.yawn_ms / 3600.0f;
+            float open = y < 0.25f ? 0.0f
+                : y < 0.55f ? (y - 0.25f) / 0.30f
+                : y < 0.75f ? 1.0f - (y - 0.55f) / 0.20f : 0.0f;
+            if (open > 0.25f) {
+                int ry = 3 + (int)(5.0f * open);
+                if (fg_ellipse_n(lx, ly, 116, 134, 6, ry) <= 1.0f)
+                    px = rgb565(110, 40, 48);
+                if (fg_ellipse_n(lx, ly, 116, 134 + ry / 2, 4, 2) <= 1.0f)
+                    px = rgb565(240, 130, 140); /* linguinha */
+            }
+        }
+        /* cobertor xadrez: topo segue o arrasto; baguncado ondula */
+        int wig = s_care_scene.dormir_wiggle_ms >= 0
+            ? (int)(3.0f * sinf(s_care_scene.dormir_wiggle_ms * 0.05f)
+                    * (1.0f - s_care_scene.dormir_wiggle_ms
+                                  / (float)JQ_COMER_WIGGLE_MS)) : 0;
+        int top = s_care_scene.blanket_y + wig
+                + (s_care_scene.messy
+                       ? (int)(4.0f * sinf(lx * 0.35f)) : 0);
+        if (lx >= 44 && lx <= 162 && ly >= top && ly <= 198
+            && in_rrect(lx, ly, 44, top - 6, 162, 198, 10)) {
+            px = rgb565(74, 96, 168);
+            if (((lx / 16 + ly / 16) & 1) == 0) px = rgb565(92, 116, 190);
+            if (ly < top + 5) px = GOLD; /* barra dourada da borda */
+            px = dim565(px, light ? 100 : 72);
+        }
+        if (!s_care_scene.covered && !angry) {
+            /* contorno tracejado + seta: convida a arrastar */
+            float ring = fg_ellipse_n(lx, ly, 103, top + 4, 58, 12);
+            if (ring <= 1.0f && ring > 0.86f && ((lx + ly) / 6) % 2 == 0)
+                px = rgb565(255, 200, 70);
+            int ay = top - 16 + (int)(3.0f * sinf(s_t * 4.0f));
+            if (fg_seg(lx, ly, 103, ay + 10, 103, ay, 2.2f) > 0.25f
+                || fg_seg(lx, ly, 103, ay, 96, ay + 7, 2.2f) > 0.25f
+                || fg_seg(lx, ly, 103, ay, 110, ay + 7, 2.2f) > 0.25f)
+                px = rgb565(255, 200, 70);
+        }
+        if (s_care_scene.dormir_drag == 2) { /* arrastando: alvo */
+            int mid = (JQ_DORMIR_BLANKET_COVERED_Y
+                       + JQ_DORMIR_BLANKET_OPEN_Y) / 2;
+            if (ly == mid && lx >= 44 && lx <= 162 && (lx / 6) % 2 == 0)
+                px = rgb565(255, 220, 150);
+        }
+        /* cordinha do abajur: fio + bolinha, balanca ao puxar */
+        {
+            int swing = s_care_scene.cord_ms >= 0
+                ? (int)(5.0f * sinf(s_care_scene.cord_ms * 0.02f)
+                        * (1.0f - s_care_scene.cord_ms / 900.0f))
+                : (int)(1.5f * sinf(s_t * 2.0f));
+            int bx = JQ_DORMIR_CORD_X + swing;
+            int by = JQ_DORMIR_CORD_BALL_Y + s_care_scene.cord_pull;
+            if (fg_seg(lx, ly, JQ_DORMIR_CORD_X, JQ_DORMIR_CORD_TOP_Y,
+                       bx, by, 1.6f) > 0.25f)
+                px = rgb565(230, 220, 200);
+            if (in_circle(lx, ly, bx, by, 5)) px = GOLD;
+            if (in_circle(lx, ly, bx - 2, by - 2, 2)) px = WHITE;
+            if (!sleeping && !angry) { /* destaque pulsante */
+                int rr = 9 + (int)(2.0f * sinf(s_t * 4.0f));
+                if (fg_ring(lx, ly, bx, by, rr, 1.6f) > 0.25f
+                    && ((lx + ly) / 5) % 2 == 0)
+                    px = rgb565(255, 200, 70);
+            }
+        }
+        /* Zzz subindo a esquerda enquanto dorme (sem sonho/resmungo) */
+        if (sleeping && !jq_dormir_dream_visible(&s_care_scene)
+            && s_care_scene.grumble_ms < 0)
+            for (int i = 0; i < 3; i++) {
+                float k = fmodf(s_t * 0.32f + i / 3.0f, 1.0f);
+                int zx = 52 - i * 6 + (int)(4 * k);
+                int zy = 104 - i * 18 - (int)(10 * k);
+                if (text_hit("Z", zx, zy, 3, lx, ly))
+                    px = rgb565(190, 214, 255);
+            }
+        /* balao de sonho: nuvem por codigo + icone sem sprite */
+        if (jq_dormir_dream_visible(&s_care_scene)) {
+            int cx = 178, cy = 76;
+            if (in_circle(lx, ly, 152, 96, 4)
+                || in_circle(lx, ly, 162, 88, 6))
+                px = rgb565(240, 244, 255); /* trilha da nuvem */
+            int cloud = in_circle(lx, ly, cx - 18, cy + 4, 13)
+                     || in_circle(lx, ly, cx, cy - 6, 16)
+                     || in_circle(lx, ly, cx + 18, cy + 4, 13)
+                     || in_rrect(lx, ly, cx - 26, cy - 2, cx + 26,
+                                 cy + 14, 8);
+            if (cloud) px = rgb565(246, 248, 255);
+            if (s_care_scene.dream == JQ_DREAM_OSSO) {
+                int bone = in_rrect(lx, ly, cx - 13, cy - 3, cx + 13,
+                                    cy + 5, 4)
+                        || in_circle(lx, ly, cx - 13, cy - 4, 6)
+                        || in_circle(lx, ly, cx - 13, cy + 6, 6)
+                        || in_circle(lx, ly, cx + 13, cy - 4, 6)
+                        || in_circle(lx, ly, cx + 13, cy + 6, 6);
+                int edge = in_rrect(lx, ly, cx - 15, cy - 5, cx + 15,
+                                    cy + 7, 5)
+                        || in_circle(lx, ly, cx - 13, cy - 4, 8)
+                        || in_circle(lx, ly, cx - 13, cy + 6, 8)
+                        || in_circle(lx, ly, cx + 13, cy - 4, 8)
+                        || in_circle(lx, ly, cx + 13, cy + 6, 8);
+                if (edge) px = rgb565(190, 150, 100);
+                if (bone) px = rgb565(252, 240, 214);
+            } else if (s_care_scene.dream == JQ_DREAM_BOLA) {
+                if (in_circle(lx, ly, cx, cy + 1, 14)) {
+                    px = lx < cx - 4 ? rgb565(232, 76, 66)
+                       : lx > cx + 5 ? rgb565(70, 130, 220)
+                                     : rgb565(252, 200, 70);
+                    if (in_circle(lx, ly, cx - 5, cy - 5, 4)) px = WHITE;
+                }
+                if (fg_ring(lx, ly, cx, cy + 1, 14, 1.6f) > 0.25f)
+                    px = rgb565(90, 70, 80);
+            } else { /* jabuticaba: paleta real do Comer */
+                static const int JB[3][2] = { {-8, 4}, {7, 6}, {0, -6} };
+                for (int i = 0; i < 3; i++) {
+                    int jx = cx + JB[i][0], jy = cy + JB[i][1];
+                    if (in_circle(lx, ly, jx, jy, 9))
+                        px = rgb565(56, 28, 82);
+                    if (in_circle(lx, ly, jx - 3, jy - 3, 3))
+                        px = rgb565(190, 170, 232);
+                }
+                if (fg_ellipse_n(lx, ly, cx + 8, cy - 13, 8, 4) <= 1.0f)
+                    px = rgb565(90, 180, 90); /* folhinha */
+            }
+        }
+        /* balao de fala: resmungo, acordar puto ou bocejo */
+        const char *say = angry ? "EI! DORMIR!"
+                        : s_care_scene.grumble_ms >= 0
+                              ? (s_care_scene.grumbles >= 2 ? "PARA.."
+                                                            : "HMM..")
+                        : !sleeping
+                              && jq_dormir_too_tired(s_jq.needs.energy)
+                              ? "AAAH.. SONO" : NULL;
+        if (say) {
+            int bw = (int)strlen(say) * 4 + 14;
+            int bcx = 172;
+            if (in_rrect(lx, ly, bcx - bw / 2, 62, bcx + bw / 2, 80, 7))
+                px = WHITE;
+            if (in_tri(lx, ly, bcx - 16, 80, bcx - 6, 80, bcx - 22, 92))
+                px = WHITE;
+            if (scene_text(say, bcx, 67, 1, lx, ly, &out) && out == WHITE)
+                px = angry ? rgb565(200, 40, 40) : DARK;
+        }
+        /* bolinhas da paciencia (1/3, 2/3, 3/3) */
+        if (s_care_scene.grumbles > 0 || angry)
+            for (int i = 0; i < 3; i++)
+                if (in_circle(lx, ly, 40 + i * 18, 74, 5))
+                    px = i < s_care_scene.grumbles
+                             ? (angry ? rgb565(232, 70, 70) : GOLD) : DARK;
+        /* selo da penalidade, so quando ela aconteceu */
+        if (angry && s_care_scene.wake_penalty) {
+            if (in_rrect(lx, ly, 72, 168, 140, 186, 7))
+                px = rgb565(200, 40, 40);
+            if (scene_text("-10 HUMOR", 106, 173, 1, lx, ly, &out)
+                && out == WHITE)
+                px = WHITE;
+        }
+        if (angry) { /* vinheta vermelha, igual a dor de barriga */
+            int dx = lx - 116, dy = ly - 116;
+            int d2 = dx * dx + dy * dy;
+            if (d2 > 102 * 102)
+                px = blend565(px, rgb565(200, 40, 40),
+                              d2 > 112 * 112 ? 70 : 40);
+        }
+        /* barra de energia (vermelha < 20, risco branco no 50) */
+        if (lx >= 86 && lx <= 146 && ly >= 60 && ly <= 64) {
+            int en = s_jq.needs.energy;
+            if (en < 0) en = 0;
+            if (en > 100) en = 100;
+            px = lx - 86 <= 60 * en / 100
+                     ? (en < JQ_DORMIR_TIRED_BELOW ? rgb565(232, 70, 70)
+                        : rgb565(160, 170, 255))
+                     : DARK;
+            if (lx == 86 + 60 * 50 / 100) px = WHITE;
+            return px;
+        }
+        return px;
     }
-    for (int i = 0; i < 3; i++) { /* Zzz subindo */
-        float k = fmodf(s_t * 0.32f + i / 3.0f, 1.0f);
-        int zx = 162 + i * 15 + (int)(4 * k);
-        int zy = 110 - i * 19 - (int)(10 * k);
-        if (text_hit("Z", zx, zy, 3, lx, ly))
-            px = rgb565(190, 214, 255);
-    }
-    if (lx >= 86 && lx <= 146 && ly >= 60 && ly <= 64) /* energia */
-        return lx - 86 <= 60 * s_jq.needs.energy / 100
-             ? rgb565(160, 170, 255) : DARK;
-    return px;
 }
 
 /* ---------- Botoes e menus em alta resolucao (jq_ui.h) ---------- */
@@ -5402,6 +6270,8 @@ int juquinha_redraw_mode(void) {
         : s_page == PAGE_HOME || s_page == PAGE_NAVEGACAO
           || s_page == PAGE_MENU || s_page == PAGE_CUIDAR
           || s_page == PAGE_COMER /* arrastar: parcial deixa rastro */
+          || s_page == PAGE_BANHO /* ferramentas idem */
+          || s_page == PAGE_DORMIR /* cobertor/cordinha idem */
           || fg_page_index() >= 0 /* linha fina branca: parcial perde */
             ? JQ_REDRAW_KIND_ANIMATED : JQ_REDRAW_KIND_PARTIAL;
     unsigned sig = kind == JQ_REDRAW_KIND_STATIC ? cfg_signature() : 0;
@@ -5420,7 +6290,8 @@ int juquinha_full_redraw(void) {
     return fg_page_index() >= 0 || s_page == PAGE_CONFIGS || s_page == PAGE_WIFI
         || s_page == PAGE_NAVEGACAO || s_page == PAGE_MENU
         || s_page == PAGE_CUIDAR || s_page == PAGE_HOME
-        || s_page == PAGE_COMER;
+        || s_page == PAGE_COMER || s_page == PAGE_BANHO
+        || s_page == PAGE_DORMIR;
 }
 
 void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int y1) {
