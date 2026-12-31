@@ -66,7 +66,10 @@ typedef enum {
                             < 50 tira 10 de humor (JQ_EV_SLEEP intacto) */
     JQ_EV_SCRUB,         /* esfregar/enxaguar/secar: higiene sobe os
                             pontos de dt_ms (gradual; JQ_EV_BATH intacto) */
-    JQ_EV_BATH_REFUSE    /* insistiu ja limpo (>90): humor -5 */
+    JQ_EV_BATH_REFUSE,   /* insistiu ja limpo (>90): humor -5 */
+    JQ_EV_STUDY_HIT,     /* acerto na cena Estudar: saber +4
+                            (JQ_EV_STUDY intacto pra compat) */
+    JQ_EV_LESSON         /* 1o acerto da licao: energia -8 */
 } jq_event_t;
 
 /* Necessidades 0..100 (100 = satisfeito). */

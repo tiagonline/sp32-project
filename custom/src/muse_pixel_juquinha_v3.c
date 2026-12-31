@@ -66,7 +66,9 @@
  * com necessidades), memoria do bichinho persistida (jq_save.h; NVS
  * na placa, arquivo JQ_SIM_SAVE no simulador) e minijogos Pega a
  * Jabuticaba e Continhas (jq_games.h).
- *   JQ_SIM_PAGE=cuidar|brincar|estudar (jogos com seed fixa)
+ *   JQ_SIM_PAGE=cuidar|brincar|estudar (seed fixa)
+ *   JQ_SIM_ESTUDAR=pensando|acertou|errou|voltou|nota|cansado|
+ *                  cheia|cores|figura|abc
  * Cenas proprias de cuidado (27/12/2026, pedido do Ti): Comer,
  * Banho (escovinha segue o dedo, espuma nasce onde esfrega, bolhas
  * sobem e estouram com ploc, enxague no fim), Saude e Dormir
@@ -186,6 +188,7 @@
 #include "jq_face.h"
 #include "jq_games.h"
 #include "jq_care_scenes.h"
+#include "jq_estudar.h"
 #include "jq_save.h"
 #include "jq_caption.h"
 #include "jq_haptic.h"
@@ -255,7 +258,8 @@ static volatile int s_boot_blocked, s_boot_conversa;
 static volatile int64_t s_boot_down_us;
 static volatile int s_boot_pending; /* jq_boot_action_t */
 static jq_catch_t s_catch;
-static jq_quiz_t s_quiz;
+static jq_estudar_t s_estudar; /* sessao da cena Estudar */
+static float s_estudar_open_t; /* entrada na cena (cochilo desce) */
 static jq_care_scene_t s_care_scene;
 static float s_care_scene_start;
 static int s_last_food = -1; /* ultima comida servida (rodizio) */
@@ -979,11 +983,18 @@ static void pet_tick(uint32_t dt_ms) {
     if (s_page == PAGE_BANHO) /* etapa/espuma persistem ao sair */
         jq_banho_session_save(&s_care_scene, &s_banho);
     if (s_page == PAGE_BRINCAR) jq_catch_tick(&s_catch, dt_ms);
-    int done = (s_page == PAGE_BRINCAR && jq_catch_done(&s_catch))
-            || (s_page == PAGE_ESTUDAR && jq_quiz_done(&s_quiz));
-    if (done && !s_rewarded) { /* premio so quando termina a partida */
+    { /* Estudar: animacao/contador andam dentro e fora da cena;
+       * dormir zera o contador de licoes (cabeca cheia) */
+        static int was_sleeping;
+        if (s_jq.sleeping && !was_sleeping)
+            jq_estudar_sleep_reset(&s_estudar);
+        was_sleeping = s_jq.sleeping;
+        jq_estudar_tick(&s_estudar, dt_ms);
+    }
+    if (s_page == PAGE_BRINCAR && jq_catch_done(&s_catch)
+        && !s_rewarded) { /* premio so quando termina a partida */
         s_rewarded = 1;
-        jq_event(&s_jq, s_page == PAGE_BRINCAR ? JQ_EV_PLAY : JQ_EV_STUDY, 0);
+        jq_event(&s_jq, JQ_EV_PLAY, 0);
         pet_save();
     }
     if (s_t - s_saved_t > 120.0f) pet_save(); /* poupa a flash */
@@ -1314,7 +1325,51 @@ static void ensure_init(void) {
             s_charging = 1; s_usb = 1; s_charge_forced = 1;
         }
         if (p == PAGE_BRINCAR) jq_catch_start(&s_catch, 7);
-        if (p == PAGE_ESTUDAR) jq_quiz_start(&s_quiz, 7);
+        if (p == PAGE_ESTUDAR) { /* JQ_SIM_ESTUDAR: estado forcado */
+            const char *es = getenv("JQ_SIM_ESTUDAR");
+            memset(&s_estudar, 0, sizeof s_estudar);
+            s_jq.needs.energy = 80; s_jq.needs.study = 40;
+            jq_estudar_open(&s_estudar, 12345, 80, 40);
+            /* materia forcada sem mexer no rodizio da sessao */
+            int mat = es && !strcmp(es, "cores") ? JQ_MATERIA_CORES
+                    : es && !strcmp(es, "figura") ? JQ_MATERIA_FIGURA
+                    : es && !strcmp(es, "abc") ? JQ_MATERIA_ABC
+                    : JQ_MATERIA_CONTAS;
+            s_estudar.materia = s_estudar.last_materia = mat;
+            s_estudar.question = 2; s_estudar.points = 4;
+            s_estudar.hits = 2;
+            jq_estudar_question(&s_estudar);
+            if (mat == JQ_MATERIA_CONTAS) { /* 2+2 do mockup */
+                s_estudar.a = 2; s_estudar.b = 2; s_estudar.target = 4;
+                s_estudar.opt[0] = 3; s_estudar.opt[1] = 4;
+                s_estudar.opt[2] = 5; s_estudar.correct = 1;
+            }
+            if (es && !strcmp(es, "acertou")) {
+                jq_estudar_answer(&s_estudar, s_estudar.correct, 40);
+                s_estudar.hit_ms = 700; /* pousou, +4 e coracoes */
+            } else if (es && !strcmp(es, "errou")) {
+                jq_estudar_answer(&s_estudar,
+                                  (s_estudar.correct + 1) % 3, 40);
+                s_estudar.wrong_ms = 500; /* cabeca torta */
+            } else if (es && !strcmp(es, "voltou")) {
+                s_estudar.errou = 1;
+                s_estudar.disabled_mask =
+                    1 << ((s_estudar.correct + 1) % 3);
+            } else if (es && !strcmp(es, "nota")) {
+                s_estudar.done = 1; s_estudar.active = 0;
+                s_estudar.nota = 10; s_estudar.points = 10;
+                s_estudar.nota_ms = JQ_ESTUDAR_NOTA_MS;
+                s_estudar.open_mode = JQ_ESTUDAR_ABRE_SELO;
+            } else if (es && !strcmp(es, "cansado")) {
+                s_jq.needs.energy = 12;
+                s_estudar.open_mode = JQ_ESTUDAR_ABRE_CANSADO;
+            } else if (es && !strcmp(es, "cheia")) {
+                s_estudar.licoes = JQ_ESTUDAR_LIMITE_LICOES;
+                s_estudar.active = 0;
+                s_estudar.open_mode = JQ_ESTUDAR_ABRE_CHEIA;
+            }
+            s_estudar_open_t = -2.0f; /* cochilo ja descido */
+        }
         if (care_scene_is_page(p)) { /* momento bonito p/ screenshot */
             jq_care_scene_kind_t kind = p == PAGE_COMER ? JQ_CARE_SCENE_COMER
                 : p == PAGE_BANHO ? JQ_CARE_SCENE_BANHO
@@ -2020,23 +2075,27 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
             if (dx * dx + dy * dy < 22 * 22) {
                 /* dormindo, so o botao DORMIR (acordar) responde */
                 if (s_jq.sleeping && CARE[i].ev != JQ_EV_SLEEP) return;
-                if ((CARE[i].ev == JQ_EV_PLAY || CARE[i].ev == JQ_EV_STUDY)
+                if (CARE[i].ev == JQ_EV_PLAY
                     && jq_dormir_too_tired(s_jq.needs.energy)) {
-                    /* energia < 20: boceja e recusa, convida a dormir */
-                    s_care_refuse_text = CARE[i].ev == JQ_EV_PLAY
-                        ? "SEM BRINCAR" : "SEM ESTUDAR";
+                    /* energia < 20: boceja e recusa, convida a dormir.
+                     * Estudar abre a cena e cochila no caderno. */
+                    s_care_refuse_text = "SEM BRINCAR";
                     s_care_refuse_until = s_t + 2.2f;
                     care_play_sound(JQ_SND_BUZZ);
                     return;
                 }
-                if (CARE[i].ev == JQ_EV_PLAY || CARE[i].ev == JQ_EV_STUDY) {
-                    uint32_t seed = now ^ (uint32_t)time(NULL);
+                if (CARE[i].ev == JQ_EV_PLAY) {
                     s_rewarded = 0;
-                    if (CARE[i].ev == JQ_EV_PLAY) {
-                        jq_catch_start(&s_catch, seed); goto_page(PAGE_BRINCAR);
-                    } else {
-                        jq_quiz_start(&s_quiz, seed); goto_page(PAGE_ESTUDAR);
-                    }
+                    jq_catch_start(&s_catch, now ^ (uint32_t)time(NULL));
+                    goto_page(PAGE_BRINCAR);
+                    return;
+                }
+                if (CARE[i].ev == JQ_EV_STUDY) {
+                    jq_estudar_open(&s_estudar,
+                                    now ^ (uint32_t)time(NULL),
+                                    s_jq.needs.energy, s_jq.needs.study);
+                    s_estudar_open_t = s_t;
+                    goto_page(PAGE_ESTUDAR);
                     return;
                 }
                 care_scene_open(i); /* comer/banho/saude/dormir: cena */
@@ -2047,13 +2106,42 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
         if (in_circle(lx, ly, 116, 122, 52) && !s_jq.sleeping) jq_event(&s_jq, JQ_EV_PET, 0);
         return;
     }
-    if (s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR) {
-        int over = s_page == PAGE_BRINCAR ? jq_catch_done(&s_catch) : jq_quiz_done(&s_quiz);
-        if (over || in_circle(lx, ly, 116, 214, 14)) { goto_page(PAGE_CUIDAR); return; }
-        if (s_page == PAGE_BRINCAR) jq_catch_tap(&s_catch, lx, ly);
-        else if (ly >= 130 && ly <= 172)
-            for (int i = 0; i < 3; i++)
-                if (lx >= 40 + 54 * i && lx < 84 + 54 * i) jq_quiz_answer(&s_quiz, i);
+    if (s_page == PAGE_ESTUDAR) {
+        if (in_circle(lx, ly, 116, 214, 14)
+            || s_estudar.open_mode != JQ_ESTUDAR_ABRE_LICAO) {
+            goto_page(PAGE_CUIDAR); /* selo/recusa: toque volta */
+            return;
+        }
+        int card = jq_estudar_card_at(lx, ly);
+        if (card >= 0) {
+            s_estudar.touch_x = lx; s_estudar.touch_y = ly;
+            s_estudar.touch_ms = 0; /* anel no dedo */
+            int act = jq_estudar_answer(&s_estudar, card,
+                                        s_jq.needs.study);
+            if (act & JQ_ESTUDAR_ACT_LESSON)
+                jq_event(&s_jq, JQ_EV_LESSON, 0); /* -8 uma vez */
+            if (act & JQ_ESTUDAR_ACT_HIT) {
+                jq_event(&s_jq, JQ_EV_STUDY_HIT, 0); /* +4 */
+                care_play_sound(JQ_SND_POP);
+                if (s_cfg_haptics) juquinha_vibrate(30);
+                if (s_estudar.question >= JQ_ESTUDAR_PERGUNTAS - 1) {
+                    s_fx = 3; s_fx_start = s_t + 1.2f; /* APRENDI */
+                    care_play_sound(JQ_SND_WIN);
+                }
+                pet_save();
+            }
+            if (act & JQ_ESTUDAR_ACT_WRONG) {
+                care_play_sound(JQ_SND_CLICK);
+                if (s_cfg_haptics) juquinha_vibrate(20);
+            }
+        }
+        return;
+    }
+    if (s_page == PAGE_BRINCAR) {
+        if (jq_catch_done(&s_catch) || in_circle(lx, ly, 116, 214, 14)) {
+            goto_page(PAGE_CUIDAR); return;
+        }
+        jq_catch_tap(&s_catch, lx, ly);
         return;
     }
     if (s_page == PAGE_MENU) {
@@ -2240,6 +2328,30 @@ static void face_update(uint32_t dt_ms) {
             s_face.open = 0.8f; s_face.happy = 0.7f;
             s_face.blush = 0.8f; s_face.curve = 0.7f;
             s_face.mouth = 0.3f;
+        }
+    }
+    if (s_page == PAGE_ESTUDAR) { /* rosto da cena Estudar */
+        if (s_estudar.open_mode == JQ_ESTUDAR_ABRE_CANSADO) {
+            s_face.open = 0.0f; s_face.happy = 0.0f;
+            s_face.curve = 0.2f; s_face.mouth = 0.15f;
+            s_face.blush = 0.8f;
+        } else if (s_estudar.open_mode == JQ_ESTUDAR_ABRE_CHEIA) {
+            s_face.open = 0.35f; s_face.happy = 0.0f;
+            s_face.brow = 0.4f; s_face.curve = -0.4f;
+            s_face.mouth = 0.1f;
+        } else if (s_estudar.hit_ms >= 0
+                   || s_estudar.open_mode == JQ_ESTUDAR_ABRE_SELO) {
+            s_face.open = 0.85f; s_face.happy = 1.0f;
+            s_face.blush = 1.0f; s_face.curve = 1.0f;
+            s_face.mouth = 0.55f; s_face.gaze_y = 0.0f;
+        } else if (s_estudar.wrong_ms >= 0) {
+            s_face.open = 0.9f; s_face.happy = 0.0f;
+            s_face.brow = 0.5f; s_face.curve = -0.5f;
+            s_face.mouth = 0.2f; s_face.gaze_x = 0.6f;
+        } else { /* pensando: olhar pra lousa */
+            s_face.open = 0.75f; s_face.happy = 0.0f;
+            s_face.curve = 0.1f; s_face.mouth = 0.12f;
+            s_face.gaze_y = -0.8f;
         }
     }
     if (s_page == PAGE_CUIDAR && !s_jq.sleeping
@@ -2630,6 +2742,13 @@ void muse_pixel_render(const muse_pose_t *p) {
         if (s_dog == D_NEUTRO && ((int)(p->t * 2) % 9) == 0) s_dog = D_NEUTRO;
         if (s_page == PAGE_HOME && s_env == ENV_DIA && ((int)(p->t * 2) % 14) < 3
             && s_dog == D_NEUTRO) s_dog = D_FELIZ;
+        if (s_page == PAGE_ESTUDAR)
+            s_dog = s_estudar.open_mode == JQ_ESTUDAR_ABRE_CANSADO
+                        || s_estudar.open_mode == JQ_ESTUDAR_ABRE_CHEIA
+                        ? D_SONO
+                  : s_estudar.hit_ms >= 0
+                        || s_estudar.open_mode == JQ_ESTUDAR_ABRE_SELO
+                        ? D_OUVINDO : D_NEUTRO;
         if (care_scene_is_page(s_page)) /* expressao da cena */
             s_dog = s_page == PAGE_DORMIR
                         ? (s_care_scene.wake_ms >= 0 ? D_PUTO
@@ -4336,17 +4455,15 @@ static uint16_t game_pixel(int lx, int ly) {
     const uint16_t WHITE = rgb565(255, 248, 235), DARK = rgb565(52, 44, 58),
                    GOLD = rgb565(255, 226, 140);
     uint16_t bg = bg_px(lx, ly);
-    int quiz = s_page == PAGE_ESTUDAR;
-    int over = quiz ? jq_quiz_done(&s_quiz) : jq_catch_done(&s_catch);
-    if (quiz) bg = dim565(bg, 45);
+    int over = jq_catch_done(&s_catch);
     if (in_circle(lx, ly, 116, 214, 11)) {
         int dx = lx - 116, dy = ly - 214, ay = dy < 0 ? -dy : dy;
         return (ay <= 1 && dx >= -5 && dx <= 5) || (dx - ay >= -5 && dx - ay <= -4 && ay <= 4)
              ? WHITE : DARK;
     }
     if (over) {
-        int got = quiz ? s_quiz.score : s_catch.caught;
-        int total = quiz ? JQ_QUIZ_TOTAL : JQ_CATCH_TOTAL;
+        int got = s_catch.caught;
+        int total = JQ_CATCH_TOTAL;
         if (lx >= 48 && lx <= 184 && ly >= 70 && ly <= 156) {
             if (text_hit(got * 2 >= total ? "MANDOU BEM" : "BORA DE NOVO", 116, 82, 2, lx, ly))
                 return GOLD;
@@ -4357,7 +4474,7 @@ static uint16_t game_pixel(int lx, int ly) {
         }
         return bg;
     }
-    if (!quiz) {
+    {
         int tit = text_hit_outline("PEGA A JABUTICABA", 116, 30, 2, lx, ly);
         if (tit) return tit == 2 ? WHITE : DARK;
         if (num_hit(s_catch.caught, 116, 45, 3, lx, ly)) return GOLD;
@@ -4365,29 +4482,10 @@ static uint16_t game_pixel(int lx, int ly) {
         if (in_circle(lx, ly, x - 3, y - 4, 2)) return rgb565(190, 170, 232);
         if (in_circle(lx, ly, x, y, 10)) return rgb565(56, 28, 82);
         if (in_circle(lx, ly, x, y, 12)) return WHITE;
-    } else {
-        int tit = text_hit_outline("QUANTO DA", 116, 40, 2, lx, ly);
-        if (tit) return tit == 2 ? WHITE : DARK;
-        if (num_hit(s_quiz.a, 74, 76, 6, lx, ly) || num_hit(s_quiz.b, 158, 76, 6, lx, ly))
-            return WHITE;
-        int dx = lx - 116, dy = ly - 90;
-        if ((dx >= -9 && dx <= 9 && dy >= -2 && dy <= 2)
-            || (!s_quiz.minus && dy >= -9 && dy <= 9 && dx >= -2 && dx <= 2)) return GOLD;
-        if (s_quiz.last >= 0 && text_hit(s_quiz.last ? "ACERTOU" : "QUASE", 116, 112, 2, lx, ly))
-            return s_quiz.last ? rgb565(120, 220, 140) : rgb565(255, 160, 120);
-        for (int i = 0; i < 3; i++) {
-            int x0 = 40 + 54 * i;
-            if (lx >= x0 && lx < x0 + 44 && ly >= 130 && ly <= 172) {
-                if (num_hit(s_quiz.opt[i], x0 + 22, 141, 4, lx, ly)) return WHITE;
-                return lx < x0 + 2 || lx >= x0 + 42 || ly < 132 || ly > 170 ? GOLD : DARK;
-            }
-        }
-        if (num_hit(s_quiz.round + 1, 104, 184, 2, lx, ly) || text_hit("DE 5", 130, 184, 2, lx, ly))
-            return WHITE;
     }
     /* Juquinha torcendo embaixo */
-    int span = 56, dx0 = 88, dy0 = quiz ? -1 : 146;
-    if (!quiz && lx >= dx0 && lx < dx0 + span && ly >= dy0 && ly < dy0 + span) {
+    int span = 56, dx0 = 88, dy0 = 146;
+    if (lx >= dx0 && lx < dx0 + span && ly >= dy0 && ly < dy0 + span) {
         int sx = (lx - dx0) * JQ_DOG_W / span, sy = (ly - dy0) * JQ_DOG_W / span;
         uint16_t fc;
         if (face_overlay(sx, sy, &fc)) return fc;
@@ -4806,6 +4904,513 @@ static int food_mini_pixel(jq_food_t f, int bites, int cx, int cy,
     int ky = 172 + (ly - cy) * inv_num / inv_den;
     if (kx < 58 || kx > 174 || ky < 124 || ky > 212) return 0;
     return food_pixel_food(f, bites, kx, ky, out);
+}
+
+
+/* ---- cena Estudar interativa: sala de aula por codigo ---- */
+/* Cabeca torta/cochilo por faixas: desloca cada linha da cabeca
+ * (so soma/divisao inteira na caixa do sprite). Rotacao de verdade
+ * custaria seno/cosseno por pixel; medido no simulador, a faixa
+ * mantem o frame no mesmo patamar das outras cenas. */
+static int estudar_dog(int lx, int ly, int dx, int dy, int span,
+                       int tilt, uint16_t *out) {
+    int tall = span + (int)(1.6f + 1.6f * sinf(s_t * 2.6f));
+    int top = dy + span - tall;
+    if (lx < dx - 14 || lx >= dx + span + 14 || ly < top || ly >= top + tall)
+        return 0;
+    int sy = (ly - top) * JQ_DOG_W / tall;
+    int shift = sy < 92 ? tilt * (92 - sy) / 92 : 0;
+    int sx = (lx - dx - shift) * JQ_DOG_W / span;
+    if (sx < 0 || sx >= JQ_DOG_W) return 0;
+    uint16_t fc;
+    if (face_overlay(sx, sy, &fc)) { *out = fc; return 1; }
+    uint8_t idx = DOG_PIX[s_dog][sy * JQ_DOG_W + sx];
+    if (!idx) return 0;
+    *out = DOG_PAL[s_dog][idx];
+    return 1;
+}
+static int estudar_star(int lx, int ly, int cx, int cy, int r) {
+    /* estrela de 5 pontas: leque de triangulos do centro pros
+     * vertices alternados (ponta/raiz), sem sprite */
+    static const float VX[10] = { 0.00f, 0.24f, 0.95f, 0.39f, 0.59f,
+                                  0.00f, -0.59f, -0.39f, -0.95f, -0.24f };
+    static const float VY[10] = { -1.00f, -0.32f, -0.31f, 0.13f, 0.81f,
+                                  0.40f, 0.81f, 0.13f, -0.31f, -0.32f };
+    for (int i = 0; i < 10; i++) {
+        int j = (i + 1) % 10;
+        if (in_tri(lx, ly, cx, cy,
+                   cx + (int)(VX[i] * r), cy + (int)(VY[i] * r),
+                   cx + (int)(VX[j] * r), cy + (int)(VY[j] * r)))
+            return 1;
+    }
+    return 0;
+}
+static uint16_t estudar_color(int c) {
+    static const uint8_t COL[5][3] = {
+        {232, 72, 72}, {80, 150, 240}, {250, 200, 60},
+        {80, 200, 110}, {250, 130, 175} };
+    return rgb565(COL[c][0], COL[c][1], COL[c][2]);
+}
+static const char *const ESTUDAR_CORES[5] = {
+    "VERMELHO", "AZUL", "AMARELO", "VERDE", "ROSA" };
+static const char *const ESTUDAR_PALAVRAS[5] = {
+    "ARVORE", "BOLA", "CASA", "DADO", "ESTRELA" };
+
+/* Figura por codigo centrada em (cx,cy), raio r:
+ * 0 estrela, 1 coracao, 2 osso, 3 bola, 4 casa. */
+static int estudar_figure(int fig, int lx, int ly, int cx, int cy,
+                          int r, uint16_t *out) {
+    switch (fig) {
+    case 0:
+        if (!estudar_star(lx, ly, cx, cy, r)) return 0;
+        *out = rgb565(250, 200, 60); return 1;
+    case 1:
+        if (!scene_heart(lx, ly, cx, cy - r / 3, r)) return 0;
+        *out = rgb565(250, 110, 145); return 1;
+    case 2: { /* osso deitado */
+        int dx = lx - cx, dy = ly - cy;
+        int bone = (dx >= -r && dx <= r && dy >= -r / 4 && dy <= r / 4)
+            || in_circle(lx, ly, cx - r, cy - r / 3, r / 2)
+            || in_circle(lx, ly, cx - r, cy + r / 3, r / 2)
+            || in_circle(lx, ly, cx + r, cy - r / 3, r / 2)
+            || in_circle(lx, ly, cx + r, cy + r / 3, r / 2);
+        if (!bone) return 0;
+        *out = rgb565(255, 248, 235); return 1;
+    }
+    case 3: /* bola azul com costura */
+        if (!in_circle(lx, ly, cx, cy, r)) return 0;
+        *out = (lx == cx || ly == cy) ? rgb565(220, 240, 255)
+              : in_circle(lx, ly, cx - r / 3, cy - r / 3, r / 5 + 1)
+                    ? rgb565(255, 255, 255) : rgb565(90, 170, 240);
+        return 1;
+    default: /* casa */
+        if (in_tri(lx, ly, cx - r, cy - r / 4, cx + r, cy - r / 4,
+                   cx, cy - r)) {
+            *out = rgb565(226, 84, 84); return 1;
+        }
+        if (lx >= cx - r * 3 / 4 && lx <= cx + r * 3 / 4
+            && ly >= cy - r / 4 && ly <= cy + r) {
+            *out = (lx >= cx - r / 4 && lx <= cx + r / 4 && ly >= cy + r / 4)
+                       ? rgb565(120, 78, 46) : rgb565(252, 226, 170);
+            return 1;
+        }
+        return 0;
+    }
+}
+/* Letra grossa A..E por segmentos (fonte 3x5 nao distingue B/D),
+ * caixa de 2r x 2r centrada em (cx,cy). */
+static int estudar_letter(int letter, int lx, int ly, int cx, int cy,
+                          int r, uint16_t *out) {
+    float w = r * 0.34f;
+    int x0 = cx - r, x1 = cx + r, y0 = cy - r, y1 = cy + r, ym = cy;
+    int hit = 0;
+    switch (letter) {
+    case 0: /* A */
+        hit = fg_seg(lx, ly, x0, y1, cx, y0, w) > 0.25f
+           || fg_seg(lx, ly, cx, y0, x1, y1, w) > 0.25f
+           || fg_seg(lx, ly, cx - r / 2, ym + r / 4, cx + r / 2,
+                     ym + r / 4, w) > 0.25f;
+        break;
+    case 1: /* B */
+        hit = fg_seg(lx, ly, x0, y0, x0, y1, w) > 0.25f
+           || fg_seg(lx, ly, x0, y0, cx + r / 2, y0, w) > 0.25f
+           || fg_seg(lx, ly, cx + r / 2, y0, x1, ym - r / 2, w) > 0.25f
+           || fg_seg(lx, ly, x1, ym - r / 2, cx + r / 2, ym, w) > 0.25f
+           || fg_seg(lx, ly, x0, ym, cx + r / 2, ym, w) > 0.25f
+           || fg_seg(lx, ly, cx + r / 2, ym, x1, ym + r / 2, w) > 0.25f
+           || fg_seg(lx, ly, x1, ym + r / 2, cx + r / 2, y1, w) > 0.25f
+           || fg_seg(lx, ly, x0, y1, cx + r / 2, y1, w) > 0.25f;
+        break;
+    case 2: /* C */
+        hit = fg_seg(lx, ly, x1, y0 + r / 3, cx, y0, w) > 0.25f
+           || fg_seg(lx, ly, cx, y0, x0, ym, w) > 0.25f
+           || fg_seg(lx, ly, x0, ym, cx, y1, w) > 0.25f
+           || fg_seg(lx, ly, cx, y1, x1, y1 - r / 3, w) > 0.25f;
+        break;
+    case 3: /* D */
+        hit = fg_seg(lx, ly, x0, y0, x0, y1, w) > 0.25f
+           || fg_seg(lx, ly, x0, y0, cx + r / 3, y0, w) > 0.25f
+           || fg_seg(lx, ly, cx + r / 3, y0, x1, ym, w) > 0.25f
+           || fg_seg(lx, ly, x1, ym, cx + r / 3, y1, w) > 0.25f
+           || fg_seg(lx, ly, x0, y1, cx + r / 3, y1, w) > 0.25f;
+        break;
+    default: /* E */
+        hit = fg_seg(lx, ly, x0, y0, x0, y1, w) > 0.25f
+           || fg_seg(lx, ly, x0, y0, x1, y0, w) > 0.25f
+           || fg_seg(lx, ly, x0, ym, cx + r / 2, ym, w) > 0.25f
+           || fg_seg(lx, ly, x0, y1, x1, y1, w) > 0.25f;
+        break;
+    }
+    if (!hit) return 0;
+    *out = rgb565(255, 226, 140);
+    return 1;
+}
+/* Desenho da palavra do ABC: arvore, bola, casa, dado, estrela. */
+static int estudar_word_art(int letter, int lx, int ly, int cx, int cy,
+                            uint16_t *out) {
+    if (letter == 0) { /* arvore */
+        if (lx >= cx - 3 && lx <= cx + 3 && ly >= cy + 2 && ly <= cy + 14) {
+            *out = rgb565(146, 96, 58); return 1;
+        }
+        if (in_circle(lx, ly, cx, cy - 6, 12)
+            || in_circle(lx, ly, cx - 9, cy + 1, 8)
+            || in_circle(lx, ly, cx + 9, cy + 1, 8)) {
+            *out = rgb565(80, 190, 100); return 1;
+        }
+        return 0;
+    }
+    if (letter == 3) { /* dado */
+        if (!in_rrect(lx, ly, cx - 12, cy - 12, cx + 12, cy + 12, 5))
+            return 0;
+        *out = rgb565(255, 248, 235);
+        static const int PIP[5][2] = { {-6,-6},{6,-6},{0,0},{-6,6},{6,6} };
+        for (int i = 0; i < 5; i++)
+            if (in_circle(lx, ly, cx + PIP[i][0], cy + PIP[i][1], 3))
+                *out = rgb565(52, 44, 58);
+        return 1;
+    }
+    return estudar_figure(letter == 1 ? 3 : letter == 2 ? 4 : 0,
+                          lx, ly, cx, cy, 13, out);
+}
+
+/* Fundo: sala de aula (parede, barrado, piso, janela, cartaz ABC,
+ * relogio, livros e globo), no molde da cozinha/banheiro. */
+static uint16_t classroom_pixel(int lx, int ly) {
+    uint16_t px = ly < 104 ? rgb565(250, 232, 196)
+                : ly < 150 ? rgb565(150, 205, 190)
+                           : rgb565(196, 140, 88);
+    if (ly >= 104 && ly < 150 && lx % 18 == 0)
+        px = rgb565(120, 178, 164); /* barrado */
+    if (ly >= 100 && ly < 104) px = rgb565(146, 96, 58);
+    if (ly >= 150) { /* piso de madeira */
+        px = ((lx / 30 + (ly - 150) / 16) & 1) ? rgb565(186, 130, 82)
+                                               : rgb565(204, 150, 96);
+        if (lx % 30 == 0 || (ly - 150) % 16 == 0)
+            px = rgb565(150, 100, 60);
+    }
+    /* janela a esquerda, com sol e verde */
+    if (in_rrect(lx, ly, 8, 34, 34, 92, 5)) {
+        px = rgb565(146, 96, 58);
+        if (in_rrect(lx, ly, 12, 38, 30, 88, 4)) {
+            px = ly < 66 ? rgb565(150, 210, 245) : rgb565(170, 228, 180);
+            if (in_circle(lx, ly, 25, 47, 6)) px = rgb565(255, 236, 150);
+            if (in_circle(lx, ly, 16, 84, 9) || in_circle(lx, ly, 28, 86, 8))
+                px = rgb565(110, 196, 115);
+            if (lx == 21 || ly == 63) px = rgb565(146, 96, 58);
+        }
+    }
+    /* cartaz ABC */
+    if (in_rrect(lx, ly, 10, 110, 44, 132, 4)) {
+        px = rgb565(255, 248, 235);
+        if (text_hit("ABC", 27, 116, 2, lx, ly)) px = rgb565(226, 84, 84);
+    }
+    /* relogio a direita */
+    if (in_circle(lx, ly, 208, 52, 13)) {
+        px = in_circle(lx, ly, 208, 52, 10) ? rgb565(255, 248, 235)
+                                            : rgb565(146, 96, 58);
+        if (fg_seg(lx, ly, 208, 52, 208, 45, 1.6f) > 0.25f
+            || fg_seg(lx, ly, 208, 52, 213, 55, 1.6f) > 0.25f)
+            px = rgb565(52, 44, 58);
+    }
+    /* prateleira com livros e globo */
+    if (lx >= 184 && lx <= 224 && ly >= 94 && ly < 98)
+        px = rgb565(146, 96, 58);
+    for (int i = 0; i < 3; i++) {
+        int bx = 188 + i * 7;
+        if (lx >= bx && lx < bx + 5 && ly >= 78 && ly < 94) {
+            static const uint8_t BK[3][3] = { {226,84,84},
+                                              {80,150,240},
+                                              {250,180,60} };
+            px = rgb565(BK[i][0], BK[i][1], BK[i][2]);
+        }
+    }
+    if (in_circle(lx, ly, 218, 84, 9)) {
+        px = rgb565(110, 190, 235);
+        if (in_circle(lx, ly, 214, 80, 4) || in_circle(lx, ly, 222, 88, 4))
+            px = rgb565(110, 205, 130);
+    }
+    if (lx >= 216 && lx <= 220 && ly >= 92 && ly < 96)
+        px = rgb565(120, 84, 48);
+    /* lousa com moldura e giz */
+    if (in_rrect(lx, ly, 38, 30, 194, 86, 6)) {
+        px = rgb565(146, 96, 58);
+        if (in_rrect(lx, ly, 43, 35, 189, 81, 4))
+            px = rgb565(38, 96, 72);
+        if (lx >= 150 && lx <= 162 && ly >= 82 && ly <= 84)
+            px = rgb565(255, 248, 235); /* giz na canaleta */
+    }
+    return px;
+}
+
+static uint16_t estudar_pixel(int lx, int ly) {
+    const uint16_t WHITE = rgb565(255, 248, 235), DARK = rgb565(52, 44, 58),
+                   GOLD = rgb565(255, 226, 140),
+                   GREEN = rgb565(110, 220, 140);
+    jq_estudar_t *e = &s_estudar;
+    uint16_t px = classroom_pixel(lx, ly);
+    uint16_t out;
+    int mode = e->open_mode;
+    int hit = e->hit_ms >= 0, wrong = e->wrong_ms >= 0;
+
+    /* titulo em pilula no topo */
+    const char *title = mode == JQ_ESTUDAR_ABRE_CANSADO ? "SONINHO.."
+        : mode == JQ_ESTUDAR_ABRE_CHEIA ? "CABECA CHEIA"
+        : mode == JQ_ESTUDAR_ABRE_SELO ? jq_estudar_praise(e->nota)
+        : hit ? "ISSO!" : wrong ? "DE NOVO!"
+        : e->materia == JQ_MATERIA_CONTAS ? "QUANTO DA?"
+        : e->materia == JQ_MATERIA_CORES ? "QUE COR?"
+        : e->materia == JQ_MATERIA_FIGURA ? "ACHA O IGUAL"
+                                          : "QUE LETRA?";
+    int tw = (int)strlen(title) * 8 + 14;
+    if (in_rrect(lx, ly, 116 - tw / 2, 8, 116 + tw / 2, 26, 9)) px = DARK;
+    if (text_hit(title, 116, 12, 2, lx, ly))
+        px = hit || mode == JQ_ESTUDAR_ABRE_SELO ? GREEN
+           : wrong ? GOLD : WHITE;
+
+    /* conteudo da lousa */
+    if (mode == JQ_ESTUDAR_ABRE_CANSADO) {
+        if (text_hit("AMANHA A", 116, 44, 2, lx, ly)) px = WHITE;
+        if (text_hit("GENTE VE", 116, 60, 2, lx, ly)) px = WHITE;
+    } else if (mode == JQ_ESTUDAR_ABRE_CHEIA) {
+        if (text_hit("UFA! CHEGA", 116, 44, 2, lx, ly)) px = WHITE;
+        if (text_hit("POR AGORA", 116, 60, 2, lx, ly)) px = WHITE;
+    } else if (mode == JQ_ESTUDAR_ABRE_SELO) {
+        if (text_hit("NOTA", 66, 48, 2, lx, ly)) px = WHITE;
+        if (num_hit(jq_estudar_nota_shown(e), 116, 40, 5, lx, ly))
+            px = GOLD;
+        if (text_hit("+20", 166, 48, 2, lx, ly)) px = WHITE;
+        int lit = jq_estudar_stars_lit(e);
+        for (int i = 0; i < 3; i++) {
+            int cy = 66 - (i < lit && e->nota_ms < JQ_ESTUDAR_NOTA_MS
+                               ? (int)(3.0f * fabsf(sinf(s_t * 9.0f + i)))
+                               : 0);
+            if (estudar_star(lx, ly, 92 + i * 24, cy, 9))
+                px = i < lit ? rgb565(250, 200, 60)
+                             : rgb565(28, 70, 54);
+        }
+    } else {
+        /* pontinhos de progresso (giz) */
+        for (int i = 0; i < JQ_ESTUDAR_PERGUNTAS; i++) {
+            int cx = 92 + i * 12;
+            if (in_circle(lx, ly, cx, 76, 3))
+                px = i < e->question || (hit && i == e->question)
+                         ? GOLD
+                     : i == e->question ? WHITE
+                                        : rgb565(28, 70, 54);
+        }
+        int landed = hit && e->hit_ms >= 480; /* resposta pousou */
+        if (e->materia == JQ_MATERIA_CONTAS) {
+            /* jabuticabas pra contar sobre cada parcela */
+            for (int side = 0; side < 2; side++) {
+                int n = side ? e->b : e->a;
+                int cx = side ? 112 : 66;
+                for (int i = 0; i < n; i++) {
+                    int bx = cx + (i - (n - 1) / 2) * 11
+                           - ((n % 2 == 0) ? 5 : 0);
+                    if (in_circle(lx, ly, bx - 2, 42, 2))
+                        px = rgb565(190, 170, 232);
+                    else if (in_circle(lx, ly, bx, 44, 5))
+                        px = rgb565(120, 80, 190);
+                }
+            }
+            if (num_hit(e->a, 66, 52, 4, lx, ly)) px = WHITE;
+            if (num_hit(e->b, 112, 52, 4, lx, ly)) px = WHITE;
+            int dx = lx - 89, dy = ly - 62; /* + */
+            if ((dx >= -6 && dx <= 6 && dy >= -1 && dy <= 1)
+                || (dy >= -6 && dy <= 6 && dx >= -1 && dx <= 1))
+                px = GOLD;
+            dx = lx - 136; dy = ly - 62;    /* = por retangulos */
+            if (dx >= -7 && dx <= 7 && (dy == -3 || dy == 3
+                                        || dy == -2 || dy == 2))
+                px = WHITE;
+            if (landed) {
+                if (num_hit(e->target, 164, 52, 4, lx, ly)) px = GREEN;
+            } else if (text_hit("?", 164, 52, 4, lx, ly)) px = GOLD;
+        } else if (e->materia == JQ_MATERIA_CORES) {
+            if (in_rrect(lx, ly, 52, 38, 92, 70, 5)) px = WHITE;
+            /* mancha de tinta irregular */
+            if (in_circle(lx, ly, 72, 54, 13)
+                || in_circle(lx, ly, 62, 47, 8)
+                || in_circle(lx, ly, 82, 60, 9)
+                || in_circle(lx, ly, 64, 62, 7))
+                px = estudar_color(e->target);
+            if (text_hit(ESTUDAR_CORES[e->target], 142, 50, 2, lx, ly))
+                px = WHITE;
+        } else if (e->materia == JQ_MATERIA_FIGURA) {
+            if (in_rrect(lx, ly, 98, 36, 134, 72, 7)
+                && !in_rrect(lx, ly, 101, 39, 131, 69, 6))
+                px = landed ? GREEN : WHITE; /* moldura */
+            if (estudar_figure(e->target, lx, ly, 116, 54, 13, &out))
+                px = out;
+        } else { /* ABC */
+            if (estudar_letter(e->target, lx, ly, 66, 56, 15, &out))
+                px = out;
+            if (estudar_word_art(e->target, lx, ly, 104, 54, &out))
+                px = out;
+            if (text_hit("DE", 148, 44, 2, lx, ly)) px = WHITE;
+            if (text_hit(ESTUDAR_PALAVRAS[e->target], 148, 58, 2, lx, ly))
+                px = WHITE;
+        }
+    }
+
+    /* Juquinha na mesinha: pulinhos no acerto, cabeca torta no
+     * erro, descendo pro caderno no cochilo */
+    int dog_dx = 72, dog_dy = 76, tilt = 0;
+    if (hit) dog_dy -= (int)(5.0f * fabsf(sinf(e->hit_ms * 0.0105f)));
+    if (wrong) {
+        float k = e->wrong_ms / (float)JQ_ESTUDAR_ERRO_MS;
+        float env = k < 0.27f ? k / 0.27f : k > 0.75f
+                        ? (1.0f - k) / 0.25f : 1.0f;
+        tilt = (int)(11.0f * env);
+    }
+    if (mode == JQ_ESTUDAR_ABRE_CANSADO) {
+        float k = (s_t - s_estudar_open_t) / 1.0f;
+        if (k > 1.0f) k = 1.0f;
+        if (k < 0.0f) k = 0.0f;
+        dog_dy += (int)(14.0f * k);
+        tilt = (int)(13.0f * k);
+    }
+    if (estudar_dog(lx, ly, dog_dx, dog_dy, 88, tilt, &out)) px = out;
+    if (wrong && text_hit("?", 172, 96, 3, lx, ly)) px = DARK;
+    if (mode == JQ_ESTUDAR_ABRE_CANSADO) { /* Z subindo em laco */
+        for (int i = 0; i < 3; i++) {
+            float k = fmodf(s_t * 0.45f + i / 3.0f, 1.0f);
+            int zx = 158 + (int)(8.0f * k), zy = 118 - (int)(34.0f * k);
+            if (text_hit("Z", zx, zy, 1 + i, lx, ly))
+                px = rgb565(120, 130, 220);
+        }
+    }
+    if (mode == JQ_ESTUDAR_ABRE_CHEIA) {
+        /* rabisco girando + gota escorrendo */
+        float a = s_t * 3.2f;
+        for (int i = 0; i < 3; i++) {
+            float a0 = a + i * 2.1f, a1 = a0 + 1.5f;
+            if (fg_seg(lx, ly, 172 + 10.0f * cosf(a0),
+                       104 + 10.0f * sinf(a0),
+                       172 + 10.0f * cosf(a1),
+                       104 + 10.0f * sinf(a1), 1.8f) > 0.25f)
+                px = DARK;
+        }
+        int gy = 96 + (int)(fmodf(s_t * 22.0f, 26.0f));
+        if (in_circle(lx, ly, 58, gy, 4)
+            || in_tri(lx, ly, 54, gy, 62, gy, 58, gy - 9))
+            px = rgb565(120, 200, 250);
+    }
+
+    /* mesinha, caderno aberto e lapis */
+    if (lx >= 34 && lx <= 198 && ly >= 146 && ly <= 154)
+        px = ly <= 148 ? rgb565(196, 140, 88) : rgb565(150, 100, 60);
+    if (lx >= 46 && lx <= 54 && ly > 154 && ly <= 196)
+        px = rgb565(130, 86, 50);
+    if (lx >= 178 && lx <= 186 && ly > 154 && ly <= 196)
+        px = rgb565(130, 86, 50);
+    if (in_rrect(lx, ly, 84, 134, 148, 150, 4)) {
+        px = rgb565(90, 140, 220);
+        if (in_rrect(lx, ly, 88, 137, 144, 147, 3)) px = WHITE;
+        if (lx == 116) px = rgb565(170, 190, 220);
+        if ((ly == 141 || ly == 145) && lx > 92 && lx < 140
+            && lx != 116)
+            px = rgb565(150, 170, 200); /* linhas do caderno */
+    }
+    if (lx >= 154 && lx <= 184 && ly >= 142 && ly <= 147) {
+        px = rgb565(250, 200, 60); /* lapis */
+        if (lx >= 180) px = rgb565(250, 150, 170); /* borracha */
+        if (lx <= 156) px = rgb565(240, 220, 190);
+    }
+
+    /* faixa de baixo: cartas ou banner da recusa/selo */
+    if (mode != JQ_ESTUDAR_ABRE_LICAO) {
+        const char *banner = mode == JQ_ESTUDAR_ABRE_SELO
+                                 ? "TOQUE PRA VOLTAR"
+                             : mode == JQ_ESTUDAR_ABRE_CANSADO
+                                 ? "HORA DE DORMIR" : "DEIXA DESCANSAR";
+        if (in_rrect(lx, ly, 40, 164, 192, 196, 9)) px = DARK;
+        if (text_hit(banner, 116, 175, 2, lx, ly)) px = WHITE;
+    } else {
+        for (int i = 0; i < JQ_ESTUDAR_CARTAS; i++) {
+            int x = JQ_ESTUDAR_CARD_X0 + i * JQ_ESTUDAR_CARD_DX;
+            int y = JQ_ESTUDAR_CARD_Y;
+            if (wrong && e->selected == i && e->wrong_ms < 500)
+                x += (int)(3.0f * sinf(e->wrong_ms * 0.09f));
+            int disabled = (e->disabled_mask & (1 << i)) != 0;
+            int chosen = hit && e->selected == i;
+            if (!in_rrect(lx, ly, x, y, x + JQ_ESTUDAR_CARD_W - 1,
+                          y + JQ_ESTUDAR_CARD_H - 1, 8))
+                continue;
+            int inner = in_rrect(lx, ly, x + 3, y + 3,
+                                 x + JQ_ESTUDAR_CARD_W - 4,
+                                 y + JQ_ESTUDAR_CARD_H - 4, 6);
+            px = !inner ? (chosen ? GREEN
+                           : disabled ? rgb565(240, 170, 140) : GOLD)
+                 : chosen ? rgb565(46, 130, 76) : DARK;
+            int cx = x + JQ_ESTUDAR_CARD_W / 2, cy = y + JQ_ESTUDAR_CARD_H / 2;
+            uint16_t content = WHITE;
+            int has = 0;
+            if (e->materia == JQ_MATERIA_CONTAS)
+                has = num_hit(e->opt[i], cx, cy - 10, 4, lx, ly);
+            else if (e->materia == JQ_MATERIA_CORES) {
+                has = in_circle(lx, ly, cx, cy, 12);
+                content = estudar_color(e->opt[i]);
+            } else if (e->materia == JQ_MATERIA_FIGURA)
+                has = estudar_figure(e->opt[i], lx, ly, cx, cy, 12,
+                                     &content);
+            else
+                has = estudar_letter(e->opt[i], lx, ly, cx, cy, 12,
+                                     &content)
+                      && (content = WHITE, 1);
+            if (has) px = disabled ? dim565(content, 45) : content;
+            if (disabled && inner) px = blend565(px, rgb565(90, 80, 90), 35);
+        }
+        /* resposta voando da carta ate a lousa em arco (0,48 s) */
+        if (hit && e->hit_ms < 480 && e->selected >= 0) {
+            float k = e->hit_ms / 480.0f;
+            int x0 = jq_estudar_card_cx(e->selected);
+            int y0 = JQ_ESTUDAR_CARD_Y + JQ_ESTUDAR_CARD_H / 2;
+            int x1 = e->materia == JQ_MATERIA_CONTAS ? 164
+                   : e->materia == JQ_MATERIA_CORES ? 72
+                   : e->materia == JQ_MATERIA_FIGURA ? 116 : 66;
+            int y1 = e->materia == JQ_MATERIA_CONTAS ? 62 : 56;
+            int fx = x0 + (int)((x1 - x0) * k);
+            int fy = y0 + (int)((y1 - y0) * k - 34.0f * sinf(3.14159f * k));
+            int r = 12 - (int)(4.0f * k);
+            if (e->materia == JQ_MATERIA_CONTAS) {
+                if (num_hit(e->target, fx, fy - 8, 3, lx, ly)) px = GREEN;
+            } else if (e->materia == JQ_MATERIA_CORES) {
+                if (in_circle(lx, ly, fx, fy, r))
+                    px = estudar_color(e->target);
+            } else if (e->materia == JQ_MATERIA_FIGURA) {
+                if (estudar_figure(e->target, lx, ly, fx, fy, r, &out))
+                    px = out;
+            } else if (estudar_letter(e->target, lx, ly, fx, fy, r, &out)) {
+                px = GOLD;
+            }
+        }
+        if (hit) { /* +4 e coracoes subindo */
+            float k = e->hit_ms / (float)JQ_ESTUDAR_ACERTO_MS;
+            int py = 118 - (int)(26.0f * k);
+            if (text_hit("+4", 188, py, 2, lx, ly)) px = GREEN;
+            for (int i = 0; i < 2; i++) {
+                int hx = i ? 176 : 56;
+                int hy = 132 - (int)(44.0f * k) - i * 10;
+                if (scene_heart(lx, ly, hx, hy, 6))
+                    px = rgb565(255, 106, 138);
+            }
+        }
+    }
+    /* anel branco abrindo no dedo */
+    if (e->touch_ms >= 0) {
+        float k = e->touch_ms / 240.0f;
+        if (fg_ring(lx, ly, e->touch_x, e->touch_y, 4.0f + 13.0f * k,
+                    2.0f) > 0.25f)
+            px = blend565(px, WHITE, (int)(90.0f * (1.0f - k)));
+    }
+    /* voltar padrao */
+    if (in_circle(lx, ly, 116, 214, 11)) {
+        int dx = lx - 116, dy = ly - 214, ay = dy < 0 ? -dy : dy;
+        return (ay <= 1 && dx >= -5 && dx <= 5)
+            || (dx - ay >= -5 && dx - ay <= -4 && ay <= 4) ? WHITE : DARK;
+    }
+    return px;
 }
 
 static uint16_t care_scene_pixel(int lx, int ly) {
@@ -6113,7 +6718,8 @@ static uint16_t pixel_at(int lx, int ly, int hx, int hy) {
                                              hy * 0.5f, hy) + 0.5f);
         return rgb565(v, v, v);
     }
-    if (s_page == PAGE_BRINCAR || s_page == PAGE_ESTUDAR) return game_pixel(lx, ly);
+    if (s_page == PAGE_ESTUDAR) return estudar_pixel(lx, ly);
+    if (s_page == PAGE_BRINCAR) return game_pixel(lx, ly);
     if (care_scene_is_page(s_page)) return care_scene_pixel(lx, ly);
     if (s_page == PAGE_MENU) return ui_fidgets_pixel(lx, ly, hx, hy);
     if (s_page == PAGE_NEWTON) return fg_newton_pixel(lx, ly);
@@ -6272,6 +6878,7 @@ int juquinha_redraw_mode(void) {
           || s_page == PAGE_COMER /* arrastar: parcial deixa rastro */
           || s_page == PAGE_BANHO /* ferramentas idem */
           || s_page == PAGE_DORMIR /* cobertor/cordinha idem */
+          || s_page == PAGE_ESTUDAR /* cartas/voo idem */
           || fg_page_index() >= 0 /* linha fina branca: parcial perde */
             ? JQ_REDRAW_KIND_ANIMATED : JQ_REDRAW_KIND_PARTIAL;
     unsigned sig = kind == JQ_REDRAW_KIND_STATIC ? cfg_signature() : 0;
@@ -6291,7 +6898,7 @@ int juquinha_full_redraw(void) {
         || s_page == PAGE_NAVEGACAO || s_page == PAGE_MENU
         || s_page == PAGE_CUIDAR || s_page == PAGE_HOME
         || s_page == PAGE_COMER || s_page == PAGE_BANHO
-        || s_page == PAGE_DORMIR;
+        || s_page == PAGE_DORMIR || s_page == PAGE_ESTUDAR;
 }
 
 void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int y1) {

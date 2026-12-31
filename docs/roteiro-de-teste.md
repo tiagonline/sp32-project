@@ -120,3 +120,33 @@ Só prova na placa pareada; no simulador o gesto é com o mouse.
 7. Dia quente (acima de 28 °C no clima): água azul-gelo, sol
    forte na janela e DELICIA! no enxágue. Sem dado de clima,
    água normal, sem inventar temperatura.
+
+## Estudar interativo (31/12/2026)
+
+Só prova na placa pareada; no simulador o gesto é com o mouse.
+
+1. Cuidar > ESTUDAR: sala de aula com lousa, mesinha e caderno;
+   3 cartas embaixo. Tocar na certa: anel no dedo, carta verde,
+   resposta voa até a lousa, orelhas em pé, pulinhos, +4 e
+   corações; pontinho de progresso acende. Conferir se o voo a
+   12,5 fps parece suave e se a carta acerta sem esforço.
+2. Tocar na errada: carta treme e apaga (sem X), cabeça entorta,
+   DE NOVO!, mesma pergunta e nenhuma barrinha cai. Acertar
+   depois do erro paga +4 igual (decisão do Ti).
+3. Fechar as 5: nota sobe de 5 até a nota, estrelas acendem uma
+   a uma com pulinho, PARABENS!/MUITO BEM!/APRENDI! conforme a
+   nota; toque volta. Sair e reentrar: mesma nota, sem pagar de
+   novo; só libera lição nova quando o saber cair 4 pontos
+   (~8 min) e a matéria muda (rodízio contas/cores/figura/ABC).
+4. Sair no meio (com uma carta apagada) e reentrar: mesma
+   pergunta, mesmo progresso, carta continua apagada.
+5. Energia bem baixa (< 20): ESTUDAR abre a cena e ele cochila
+   no caderno (SONINHO.., Z subindo, HORA DE DORMIR), sem
+   cartas; progresso guardado. BRINCAR continua recusando na
+   tela Cuidar. Cair abaixo de 20 no meio da lição não expulsa.
+6. Três lições sem descanso: a quarta recusa com CABECA CHEIA,
+   rabisco girando e gota escorrendo. Esperar 30 min ou dormir:
+   libera de novo.
+7. Energia cai 8 uma vez por lição (no 1º acerto); saber sobe
+   +4 por acerto, no máximo +20 por lição (conferir nas
+   barrinhas da tela Cuidar).

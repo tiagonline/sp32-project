@@ -145,6 +145,16 @@ void jq_event(jq_state_t *st, jq_event_t ev, uint32_t dt_ms) {
         n->energy = clampi(n->energy - 8, 0, 100);
         set_transient(st, JQ_EMO_THINKING, 4000);
         break;
+    case JQ_EV_STUDY_HIT:
+        /* Evento separado do JQ_EV_STUDY (+20/-8, compatibilidade):
+         * a cena Estudar paga +4 por acerto, mesmo apos erro. */
+        n->study = clampi(n->study + 4, 0, 100);
+        set_transient(st, JQ_EMO_HAPPY, 2500);
+        break;
+    case JQ_EV_LESSON:
+        /* Custo da licao, cobrado uma vez no 1o acerto. */
+        n->energy = clampi(n->energy - 8, 0, 100);
+        break;
     case JQ_EV_MEDICINE:
         n->health = clampi(n->health + 40, 0, 100);
         set_transient(st, JQ_EMO_SARCASTIC, 3000); /* remedio e ruim */

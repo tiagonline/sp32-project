@@ -1319,3 +1319,48 @@ idempotente, build do simulador OK. Screenshots reais redondos
 12,5 fps, sensação de pegar cada ferramenta, som/vibração da
 recusa e da sacudida e água fria com clima real só provam na
 placa pareada; roteiro em `../docs/roteiro-de-teste.md`.
+
+## Estudar interativo (31/12/2026, mockup aprovado pelo Ti)
+
+Sem commit nesta etapa (aguardando o "Sobe pro GitHub" do Ti).
+Cena própria na sala de aula desenhada por código (parede,
+barrado, piso, janela, cartaz ABC, relógio, livros, globo, lousa,
+mesinha, caderno e lápis; zero sprite novo), no molde do
+Comer/Dormir/Banho. Lição de 5 perguntas com 3 cartas (únicas
+opções de toque + voltar padrão) e matéria por lição em rodízio,
+nunca repetindo a anterior: contas (somas até 5 com jabuticabas
+pra contar), cores (achar a cor do quadro), figura igual
+(estrela, coração, osso, bola, casa) e ABC (A de Árvore até E de
+Estrela, letra grossa por segmentos). Acerto: orelhas em pé,
+carta verde, resposta voa da carta até a lousa em arco, +4 e
+corações sobem, pontinho de progresso acende; toques ignorados
+na comemoração (~1,2 s). Erro: cabeça entorta (inclinação por
+faixas, só soma/divisão na caixa do sprite — rotação custaria
+seno/cosseno por pixel), DE NOVO!, carta treme e apaga sem X,
+mesma pergunta, sem punição. Fim: nota 5–10 (2 pontos de
+primeira, 1 depois de errar), estrelas 9–10/7–8/5–6, dica
+PARABENS!/MUITO BEM!/APRENDI!, número sobe e estrelas acendem
+uma a uma; qualquer toque volta e reentrar mostra a mesma nota.
+Regras (decisões do Ti): saber +4 por acerto inclusive após erro
+pelo evento separado `JQ_EV_STUDY_HIT`, energia −8 uma vez por
+lição no 1º acerto pelo `JQ_EV_LESSON`; `JQ_EV_STUDY` e
+`jq_quiz_t` intactos. Anti-farm com sessão fora da cena
+(`jq_estudar.h`): sair/reentrar retoma pergunta, progresso e
+carta apagada sem repagar; nova lição só quando o saber cair 4
+do fechamento. Contador de lições +1 por lição, −1 a cada
+30 min, zera ao dormir; com 3, recusa cabeça cheia. Energia
+<20 abre a cena com cochilo no caderno (Brincar continua
+recusando na tela Cuidar); cair abaixo de 20 durante a cena não
+expulsa, termina a lição. `PAGE_ESTUDAR` no redesenho animado
+(12,5 fps) e no full redraw. Lógica nova em `jq_estudar.h` +
+`test_estudar.c` (17ª suíte: nota, rodízio, anti-farm, limite
+de 3, recusa por cansaço, +4 após erro). 17/17 suítes verdes
+(`gcc -std=c11 -Wall -Wextra -Werror`), `install_v3.sh`
+idempotente, build do simulador OK. Screenshots reais redondos
+466×466 conferidos um a um:
+`sim-estudar-{pensando,acertou,errou,nota,cansado,cheia,cores,figura,abc,voltou}-redonda.png`
+(`JQ_SIM_PAGE=estudar`, `JQ_SIM_ESTUDAR=<estado>`). Limites:
+toque nas cartas com dedo real, voo da resposta e cabeça torta
+a 12,5 fps e som/vibração só provam na placa pareada; sessão em
+RAM (reiniciar zera progresso e contador); roteiro em
+`../docs/roteiro-de-teste.md`.
