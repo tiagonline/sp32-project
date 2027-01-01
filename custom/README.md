@@ -1349,8 +1349,8 @@ lição no 1º acerto pelo `JQ_EV_LESSON`; `JQ_EV_STUDY` e
 carta apagada sem repagar; nova lição só quando o saber cair 4
 do fechamento. Contador de lições +1 por lição, −1 a cada
 30 min, zera ao dormir; com 3, recusa cabeça cheia. Energia
-<20 abre a cena com cochilo no caderno (Brincar continua
-recusando na tela Cuidar); cair abaixo de 20 durante a cena não
+<20 abre a cena com cochilo no caderno (Brincar idem desde
+01/01/2027: abre deitado); cair abaixo de 20 durante a cena não
 expulsa, termina a lição. `PAGE_ESTUDAR` no redesenho animado
 (12,5 fps) e no full redraw. Lógica nova em `jq_estudar.h` +
 `test_estudar.c` (17ª suíte: nota, rodízio, anti-farm, limite
@@ -1415,3 +1415,60 @@ reais redondos 466×466 conferidos um a um:
 ferramenta e carinho do consolo com dedo real a 12,5 fps,
 som/vibração e NVS/relógio reais só provam na placa pareada;
 roteiro em `../docs/roteiro-de-teste.md`.
+
+## Brincar interativo (01/01/2027, mockup aprovado pelo Ti)
+
+Sem commit nesta etapa (aguardando o "Sobe pro GitHub" do Ti).
+Última das 6 cenas do Cuidar. Pomar reaproveitando os fundos
+reais `jq_bg_home_dia/noite` e o céu vivo da Home (entardecer,
+noite — ele fica acordado na cena —, frio com fumacinha, calor
+de língua de fora); chuva (`ENV_CHUVA`) vira dentro de casa com
+`jq_bg_luzes`, bola de meia e escorregão no tapete na volta, e
+o tempo mudando no meio só troca o cenário depois da jogada.
+Três cartas (máx. 3 opções + voltar): bola, corda e fruta;
+durante a jogada as cartas somem, só o voltar; título pílula
+curta no topo. Bola: arrastar/peteleco lança, toque simples
+também lança e lance fraco vai mais perto e ele busca igual;
+corrida em profundidade sem sprite novo (de costas encolhendo
+com poeira, sem rosto, creme vira cor do pelo, medalha
+escondida; pegou lá longe vira de frente com a bola na boca;
+volta crescendo e quicando; entrega com pulo e corações). Cabo
+de guerra: segurar o punho e puxar, 3 s somados enchem 3
+estrelas, soltar não perde o puxado; fim com a corda escapando,
+ele quase cai e ri; cabeça sacudindo por deslocamento por linha
+(como no Estudar) e corpo achatando no puxão. Pega a Jabuticaba
+integrado (`jq_catch_*` intacto, `test_games.c` sem mudança):
+ele anda pra baixo da fruta, fruta tocada voa até ele (nhac),
+placar no fim; partida de 8 frutas vale 3 jogadas. Corpo novo
+sem sprite novo: galope com pulo, estica-e-achata e patas
+alternando por faixa; deitado com cabeça descendo, corpo
+achatado/alargado, rabo recolhido e patas por código; linha de
+origem calculada uma vez por linha, não por pixel; corrida só
+em profundidade, nunca de perfil. Regras: jogada = 1 bola
+entregue ou 1 cabo completo; por jogada carinho +2, energia
+−2, humor +4 pelo evento novo `JQ_EV_PLAY_TURN` no fim do enum
+(`JQ_EV_PLAY` fica, nenhum teste usa; partida de jabuticaba
+paga 3 jogadas: +6/−6/+12, o +6 era +8, mudança aprovada). Na
+10ª jogada seguida faz festa e deita cansado de língua de fora;
+contador zera dormindo ou após 30 min sem brincar. Energia <20
+(`jq_dormir_too_tired`) a cena abre com ele deitado, sem custo
+nem punição — mudança aprovada: o botão Brincar passa a abrir a
+cena, como o Estudar (o `SEM BRINCAR` na tela Cuidar acabou).
+Anti-farm: paga só no fim da jogada; sair/voltar mantém etapa,
+contador e partida sem pagar de novo; sessão em RAM
+(`jq_brincar.h`), save não muda. `PAGE_BRINCAR` no redesenho
+animado (12,5 fps) e no full redraw. Lógica nova em
+`jq_brincar.h` + `test_brincar.c` (19ª suíte: etapas da
+bola/cabo/fruta, pagamento único, 10 jogadas, zerar dormindo e
+em 30 min, reentrada, energia baixa, lance fraco, cabo
+soltando, chuva travada e escorregão). 19/19 suítes verdes
+(`gcc -std=c11 -Wall -Wextra -Werror`), `install_v3.sh`
+idempotente, build do simulador OK. Screenshots reais redondos
+466×466 conferidos um a um:
+`sim-brincar-{esperando,peteleco,correndo,pegou,voltando,entregou,cabo,soltou,jabuticaba,nhac,fim,festa,cansado,recusa,chuva,escorregao,noite,calor}-redonda.png`
+(`JQ_SIM_PAGE=brincar`, `JQ_SIM_BRINCAR=<estado>`; chuva/noite/
+calor com `JQ_SIM_ENV`/`JQ_SIM_TIME`/`JQ_SIM_TEMP`). Limites:
+peteleco e segurar a corda com dedo real a 12,5 fps,
+som/vibração e custo por frame só provam na placa pareada;
+sessão em RAM (reiniciar zera contador e jogada); roteiro em
+`../docs/roteiro-de-teste.md`.

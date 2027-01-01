@@ -72,7 +72,9 @@ typedef enum {
     JQ_EV_LESSON,        /* 1o acerto da licao: energia -8 */
     JQ_EV_MED_REFUSE,    /* insistiu remedio sem precisar: humor -5 */
     JQ_EV_ILL_DRAIN,     /* doenca: saude -dt ate o piso 30 */
-    JQ_EV_VACCINE        /* carimbo de vacina: coragem, humor +5 */
+    JQ_EV_VACCINE,       /* carimbo de vacina: coragem, humor +5 */
+    JQ_EV_PLAY_TURN      /* uma jogada do Brincar: carinho +2,
+                            energia -2, humor +4 (JQ_EV_PLAY intacto) */
 } jq_event_t;
 
 /* Necessidades 0..100 (100 = satisfeito). */

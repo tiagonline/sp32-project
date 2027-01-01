@@ -177,6 +177,15 @@ void jq_event(jq_state_t *st, jq_event_t ev, uint32_t dt_ms) {
         n->mood = clampi(n->mood + 5, -100, 100);
         set_transient(st, JQ_EMO_HAPPY, 3000);
         break;
+    case JQ_EV_PLAY_TURN:
+        /* Evento separado do JQ_EV_PLAY (+8/-6/+12, compatibilidade):
+         * a cena Brincar paga por jogada (bola/cabo = 1, partida de
+         * jabuticaba = 3, ou seja +6/-6/+12). */
+        n->affection = clampi(n->affection + 2, 0, 100);
+        n->energy = clampi(n->energy - 2, 0, 100);
+        n->mood = clampi(n->mood + 4, -100, 100);
+        set_transient(st, JQ_EMO_HAPPY, 4000);
+        break;
     case JQ_EV_SLEEP:
         st->sleeping = !st->sleeping;
         st->emotion_ms = 0;

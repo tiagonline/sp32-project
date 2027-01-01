@@ -85,8 +85,8 @@ Só prova na placa pareada; no simulador o gesto é com o mouse.
    ~5 min: +4 ou +6). Descobrir ou reacender a luz acorda de
    leve, sem penalidade.
 6. Com energia bem baixa (barra vermelha, < 20): boceja na cama e
-   na tela Cuidar; Brincar/Estudar recusam com SEM BRINCAR /
-   SEM ESTUDAR + DESCANSAR ANTES, sem abrir o jogo.
+   na tela Cuidar; Estudar abre com cochilo no caderno e Brincar
+   abre deitado (desde 01/01/2027, sem SEM BRINCAR), sem custo.
 
 ## Banho interativo (31/12/2026)
 
@@ -186,3 +186,36 @@ Só prova na placa pareada; no simulador o gesto é com o mouse.
 7. Sem relógio sincronizado: vacina não vence nem sorteia
    doença; ao sincronizar, a data da vacina tomada sem hora é
    carimbada e o quadro passa a mostrar as datas certas.
+
+## Brincar interativo (01/01/2027)
+
+Só prova na placa pareada; no simulador o gesto é com o mouse.
+
+1. Cuidar > BRINCAR: pomar vivo com 3 cartas (bola, corda,
+   fruta) e ele quicando esperando. Entrar e sair sem jogar:
+   nenhuma barrinha mexe.
+2. Arrastar a bola e soltar (peteleco) ou só tocar nela: ele
+   corre de costas encolhendo com poeira, pega lá longe, volta
+   crescendo com a bola na boca e entrega com pulo e corações;
+   carinho +2 e energia −2 uma vez só, no fim. Lance fraco vai
+   mais perto e ele busca igual. Sair no meio da corrida e
+   voltar: a mesma jogada continua, sem pagar de novo.
+3. Carta da corda: segurar o punho azul e puxar; 3 s somados
+   enchem 3 estrelas (soltar no meio não perde o puxado), a
+   cabeça sacode e o corpo achata; no fim a corda escapa, ele
+   quase cai rindo e paga +2/−2 uma vez.
+4. Carta da fruta: Pega a Jabuticaba com ele andando embaixo da
+   fruta; tocar na fruta faz ela voar pra boca dele (nhac).
+   Fim das 8: placar e +6 de carinho / −6 de energia uma vez.
+   Sair no meio e voltar retoma a mesma partida.
+5. Jogar 10 jogadas seguidas (bola/cabo = 1, partida = 3): na
+   10ª faz festa com confete e deita cansado de língua de fora;
+   reabrir não libera. Dormir ou esperar 30 min sem brincar
+   zera o contador e ele levanta.
+6. Energia < 20: Brincar abre com ele deitado (AGORA NAO...),
+   sem custo nem punição; descansar e voltar, ele levanta.
+7. Com chuva: a cena é dentro de casa, bola de meia e tapete;
+   na volta ele escorrega no tapete. Chuva começando no meio da
+   jogada só troca o cenário depois que ela termina. À noite
+   ele brinca acordado no pomar; no frio sai fumacinha e no
+   calor ele espera de língua de fora.
