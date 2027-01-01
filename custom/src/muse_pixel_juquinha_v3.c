@@ -109,6 +109,16 @@
  * redesenho animado (12,5 fps).
  *   JQ_SIM_BANHO=sujo|esfregando|enxaguando|secando|sacudindo|
  *                cheiroso|recusa|frio|descuidado
+ * Saude e vacina interativa (31/12/2026, mockup aprovado pelo
+ * Ti): consultorio por codigo, 3 ferramentas em carta (termometro
+ * mede 2 s, colher arrastavel cura +40 ou recusa, carimbo de
+ * vacina sem agulha com medinho, consolo de carinho e selo de
+ * coragem), doencas que nunca matam (piso 30), vacina de 30 dias
+ * e anti-farm persistente na chave juquinha/saude (jq_saude.h),
+ * sem tocar no save pet de 48 bytes. Cena animada (12,5 fps).
+ *   JQ_SIM_SAUDE=saudavel|vencida|resfriado|pulga|barriga|medindo|
+ *                febre|colher|curado|recusa|medinho|pic|consolo|
+ *                selo|em-dia
  * Balao de resposta (v9): legenda real do Muse vira balao de fala.
  * Fidgets v10 (27/12/2026): visual 8-bit colorido (bloco 2x2 tingido
  * por fidget), menu direto (ultimo item VOLTAR), aba de
@@ -189,6 +199,7 @@
 #include "jq_games.h"
 #include "jq_care_scenes.h"
 #include "jq_estudar.h"
+#include "jq_saude.h"
 #include "jq_save.h"
 #include "jq_caption.h"
 #include "jq_haptic.h"
@@ -259,6 +270,7 @@ static volatile int64_t s_boot_down_us;
 static volatile int s_boot_pending; /* jq_boot_action_t */
 static jq_catch_t s_catch;
 static jq_estudar_t s_estudar; /* sessao da cena Estudar */
+static jq_saude_t s_saude; /* cena Saude/vacina (chave propria) */
 static float s_estudar_open_t; /* entrada na cena (cochilo desce) */
 static jq_care_scene_t s_care_scene;
 static float s_care_scene_start;
@@ -955,6 +967,51 @@ static void store_write(const jq_save_t *s) {
     fclose(f);
 #endif
 }
+/* Chave juquinha/saude: NVS na placa; simulador, arquivo .saude
+ * ao lado de JQ_SIM_SAVE. Nao toca no save pet de 48 bytes. */
+static int saude_store_read(jq_saude_save_t *sv) {
+#ifdef ESP_PLATFORM
+    nvs_handle_t h;
+    size_t n = sizeof *sv;
+    if (nvs_open("juquinha", NVS_READONLY, &h) != ESP_OK) return 0;
+    int ok = nvs_get_blob(h, "saude", sv, &n) == ESP_OK && n == sizeof *sv;
+    nvs_close(h);
+    return ok;
+#else
+    const char *path = getenv("JQ_SIM_SAVE");
+    if (!path) return 0;
+    char buf[512];
+    snprintf(buf, sizeof buf, "%s.saude", path);
+    FILE *f = fopen(buf, "rb");
+    if (!f) return 0;
+    int ok = fread(sv, sizeof *sv, 1, f) == 1;
+    fclose(f);
+    return ok;
+#endif
+}
+static void saude_store_write(void) {
+#ifdef ESP_PLATFORM
+    nvs_handle_t h;
+    if (nvs_open("juquinha", NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_set_blob(h, "saude", &s_saude.sv, sizeof s_saude.sv) == ESP_OK)
+        nvs_commit(h);
+    nvs_close(h);
+#else
+    const char *path = getenv("JQ_SIM_SAVE");
+    if (!path) return;
+    char buf[512];
+    snprintf(buf, sizeof buf, "%s.saude", path);
+    FILE *f = fopen(buf, "wb");
+    if (!f) return;
+    fwrite(&s_saude.sv, sizeof s_saude.sv, 1, f);
+    fclose(f);
+#endif
+}
+static int32_t saude_today(void) {
+    read_date();
+    return jq_saude_day(s_year, s_month, s_day);
+}
+static void saude_apply(int act, int drain_pts);
 static int64_t clock_now(void) {
     int64_t now = (int64_t)time(NULL);
     return now > 1735689600 ? now : 0; /* antes de 2025 = sem hora */
@@ -967,6 +1024,8 @@ static void pet_save(void) {
 static void pet_load(void) {
     jq_save_t s;
     if (store_read(&s) && jq_save_unpack(&s_jq, &s)) s_pending_at = s.saved_at;
+    jq_saude_save_t sv;
+    jq_saude_load(&s_saude, saude_store_read(&sv) ? &sv : NULL);
 }
 static void pet_tick(uint32_t dt_ms) {
     if (s_pending_at && clock_now()) {
@@ -983,6 +1042,16 @@ static void pet_tick(uint32_t dt_ms) {
     if (s_page == PAGE_BANHO) /* etapa/espuma persistem ao sair */
         jq_banho_session_save(&s_care_scene, &s_banho);
     if (s_page == PAGE_BRINCAR) jq_catch_tick(&s_catch, dt_ms);
+    { /* Saude: sorteio/dano andam dentro e fora da cena */
+        int pts = 0;
+        int act = jq_saude_day_tick(&s_saude, saude_today(),
+                                    (uint32_t)time(NULL) ^ fg_now_ms(),
+                                    s_jq.needs.health, &pts);
+        if (act) saude_apply(act, pts);
+        pts = 0;
+        act = jq_saude_tick(&s_saude, dt_ms, s_jq.needs.health, &pts);
+        if (act) saude_apply(act, pts);
+    }
     { /* Estudar: animacao/contador andam dentro e fora da cena;
        * dormir zera o contador de licoes (cabeca cheia) */
         static int was_sleeping;
@@ -1050,6 +1119,11 @@ static void care_scene_open(int i) {
          * sono/resmungos da sessao; dormir e gesto, nao entrada. */
         jq_care_scene_start_dormir(&s_care_scene, &s_dormir,
                                    s_jq.sleeping);
+    } else if (KIND[i] == JQ_CARE_SCENE_SAUDE) {
+        /* Retoma doenca/vacina/consolo salvos, sem bonus de entrada:
+         * o +40 a cada entrada da Saude antiga nao existe mais. */
+        jq_care_scene_start(&s_care_scene, KIND[i]);
+        jq_saude_open(&s_saude);
     } else {
         jq_care_scene_start(&s_care_scene, KIND[i]);
     }
@@ -1062,6 +1136,40 @@ static void care_play_sound(jq_fidget_sound_t snd) {
     static int16_t buf[4160]; /* 260 ms a 16 kHz: cabe nhac e pop */
     int n = jq_fidget_sound_render(snd, 0.85f, 0.0f, 16000, buf, 4160);
     if (n > 0) juquinha_fidget_sound_pcm(buf, n, 16000);
+}
+static void saude_apply(int act, int drain_pts) {
+    if (act & JQ_SAUDE_ACT_DRAIN) {
+        jq_event(&s_jq, JQ_EV_ILL_DRAIN, (uint32_t)drain_pts);
+        pet_save();
+    }
+    if (act & JQ_SAUDE_ACT_MEDICINE) {
+        jq_event(&s_jq, JQ_EV_MEDICINE, 0); /* +40, intacto */
+        s_fx = 4; s_fx_start = s_t;
+        care_play_sound(JQ_SND_POP);
+        if (s_cfg_haptics) juquinha_vibrate(45);
+        pet_save();
+    }
+    if (act & JQ_SAUDE_ACT_MED_REFUSE) {
+        jq_event(&s_jq, JQ_EV_MED_REFUSE, 0); /* -5 humor */
+        care_play_sound(JQ_SND_BUZZ);
+        if (s_cfg_haptics) juquinha_vibrate(100);
+        pet_save();
+    }
+    if (act & JQ_SAUDE_ACT_VACCINE) {
+        jq_event(&s_jq, JQ_EV_VACCINE, 0);
+        care_play_sound(JQ_SND_POP);
+        if (s_cfg_haptics) juquinha_vibrate(30);
+        pet_save();
+    }
+    if (act & JQ_SAUDE_ACT_PET) {
+        jq_event(&s_jq, JQ_EV_PET, 0); /* premio do consolo */
+        care_play_sound(JQ_SND_WIN);
+        if (s_cfg_haptics) juquinha_vibrate(45);
+        pet_save();
+    }
+    if (act & JQ_SAUDE_ACT_RESULT) care_play_sound(JQ_SND_CLICK);
+    if (act & JQ_SAUDE_ACT_WIGGLE) care_play_sound(JQ_SND_CLICK);
+    if (act & JQ_SAUDE_ACT_SAVE) saude_store_write();
 }
 static void care_scene_apply(int act) {
     if (act & JQ_CARE_ACT_BITE) {
@@ -1558,8 +1666,65 @@ static void ensure_init(void) {
                 jq_banho_session_save(&s_care_scene, &s_banho);
             }
             if (kind == JQ_CARE_SCENE_SAUDE) {
-                s_care_scene.progress = 100;
-                s_care_scene.done = 1; s_care_scene.rewarded = 1;
+                /* Estado forcado p/ screenshot (JQ_SIM_SAUDE); sem
+                 * ele, saudavel com vacina em dia. */
+                const char *sd = getenv("JQ_SIM_SAUDE");
+                int32_t today = saude_today();
+                if (!today) { s_year = 2026; s_month = 12; s_day = 31;
+                              today = saude_today(); }
+                jq_saude_load(&s_saude, NULL);
+                s_saude.sv.vac_day = today - 16;
+                s_saude.sv.roll_day = today;
+                s_saude.sv.refuse_day = today;
+                s_jq.needs.health = 82;
+                if (sd && !strcmp(sd, "vencida")) {
+                    s_saude.sv.vac_day = today - 31;
+                } else if (sd && !strcmp(sd, "resfriado")) {
+                    s_saude.sv.illness = JQ_ILL_RESFRIADO;
+                } else if (sd && !strcmp(sd, "pulga")) {
+                    s_saude.sv.illness = JQ_ILL_PULGA;
+                } else if (sd && !strcmp(sd, "barriga")) {
+                    s_saude.sv.illness = JQ_ILL_BARRIGA;
+                } else if (sd && !strcmp(sd, "medindo")) {
+                    s_saude.sv.illness = JQ_ILL_RESFRIADO;
+                    s_saude.mode = JQ_SAUDE_MEDINDO;
+                    s_saude.mode_ms = 200;
+                } else if (sd && !strcmp(sd, "febre")) {
+                    s_saude.sv.illness = JQ_ILL_RESFRIADO;
+                    s_saude.mode = JQ_SAUDE_RESULTADO;
+                    s_saude.fever = 1;
+                } else if (sd && !strcmp(sd, "colher")) {
+                    s_saude.sv.illness = JQ_ILL_RESFRIADO;
+                    s_saude.drag_tool = JQ_SAUDE_TOOL_COLHER;
+                    s_saude.drag_x = 128; s_saude.drag_y = 132;
+                } else if (sd && !strcmp(sd, "curado")) {
+                    s_saude.mode = JQ_SAUDE_CURADO;
+                    s_saude.mode_ms = 500;
+                    s_jq.needs.health = 100;
+                } else if (sd && !strcmp(sd, "recusa")) {
+                    s_saude.mode = JQ_SAUDE_RECUSA;
+                    s_saude.mode_ms = -600; /* segura p/ screenshot */
+                    s_saude.sv.refusals = 1;
+                } else if (sd && !strcmp(sd, "medinho")) {
+                    s_saude.sv.vac_day = today - 31;
+                    s_saude.drag_tool = JQ_SAUDE_TOOL_CARIMBO;
+                    s_saude.drag_x = 164; s_saude.drag_y = 128;
+                } else if (sd && !strcmp(sd, "pic")) {
+                    s_saude.sv.vac_day = today;
+                    s_saude.sv.consolo = 0;
+                    s_saude.mode = JQ_SAUDE_PIC;
+                    s_saude.mode_ms = -400; /* segura p/ screenshot */
+                } else if (sd && !strcmp(sd, "consolo")) {
+                    s_saude.sv.vac_day = today;
+                    s_saude.sv.consolo = 1;
+                    s_saude.mode = JQ_SAUDE_CONSOLO;
+                } else if (sd && !strcmp(sd, "selo")) {
+                    s_saude.sv.vac_day = today;
+                    s_saude.mode = JQ_SAUDE_SELO;
+                } else if (sd && !strcmp(sd, "em-dia")) {
+                    s_saude.sv.vac_day = today;
+                    s_saude.mode = JQ_SAUDE_EM_DIA;
+                }
             }
             if (kind == JQ_CARE_SCENE_DORMIR) {
                 /* Estado forcado p/ screenshot (JQ_SIM_DORMIR);
@@ -2060,11 +2225,25 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
             }
             return;
         }
-        if (phase == 0) { /* saude */
-            int zone = in_circle(lx, ly, 166, 150, 42)
-                    || in_circle(lx, ly, 104, 116, 62);
-            if (s_care_scene.done || zone)
-                care_scene_apply(jq_care_scene_tap(&s_care_scene));
+        if (s_page == PAGE_SAUDE) {
+            /* 3 ferramentas em carta (+ voltar): termometro, colher
+             * e carimbo arrastaveis; consolo e carinho com o dedo;
+             * curado/selo, toque volta pras cartas. */
+            if (phase == 0) {
+                if (s_saude.mode == JQ_SAUDE_CURADO
+                    || s_saude.mode == JQ_SAUDE_SELO)
+                    jq_saude_tap(&s_saude);
+                else
+                    saude_apply(jq_saude_press(&s_saude, lx, ly,
+                                               saude_today()), 0);
+            } else if (phase == 1) {
+                jq_saude_move(&s_saude, lx, ly);
+            } else if (phase == 2) {
+                saude_apply(jq_saude_release(&s_saude, lx, ly,
+                                             saude_today(),
+                                             s_jq.needs.health), 0);
+            }
+            return;
         }
         return;
     }
@@ -2352,6 +2531,44 @@ static void face_update(uint32_t dt_ms) {
             s_face.open = 0.75f; s_face.happy = 0.0f;
             s_face.curve = 0.1f; s_face.mouth = 0.12f;
             s_face.gaze_y = -0.8f;
+        }
+    }
+    if (s_page == PAGE_SAUDE) { /* rosto da cena Saude */
+        if (s_saude.mode == JQ_SAUDE_GLUP
+            || s_saude.mode == JQ_SAUDE_CURADO
+            || s_saude.mode == JQ_SAUDE_SELO
+            || s_saude.mode == JQ_SAUDE_CONSOLO) {
+            /* na cena, cara feliz depois do remedio (fora dela a
+             * sarcasica do nucleo fica como esta) */
+            s_face.open = 0.85f; s_face.happy = 1.0f;
+            s_face.blush = 1.0f; s_face.curve = 1.0f;
+            s_face.mouth = 0.55f;
+        } else if (s_saude.mode == JQ_SAUDE_PIC) {
+            s_face.open = 0.0f; s_face.happy = 0.0f;
+            s_face.curve = 0.2f; s_face.mouth = 0.3f;
+            s_face.blush = 0.9f;
+        } else if (s_saude.mode == JQ_SAUDE_RECUSA
+                   || s_saude.mode == JQ_SAUDE_INSISTIU) {
+            s_face.open = 0.5f; s_face.happy = 0.0f;
+            s_face.brow = -1.0f; s_face.curve = -1.0f;
+            s_face.mouth = 0.3f; s_face.gaze_x = 1.0f;
+        } else if (jq_saude_medinho(&s_saude)) {
+            s_face.open = 0.95f; s_face.happy = 0.0f;
+            s_face.brow = 0.7f; s_face.curve = -0.5f;
+            s_face.mouth = 0.35f; s_face.gaze_x = 0.8f;
+        } else if (s_saude.sv.illness != JQ_ILL_NONE) {
+            s_face.open = 0.42f; s_face.happy = 0.0f;
+            s_face.brow = 0.5f; s_face.curve = -0.7f;
+            s_face.mouth = 0.08f; s_face.blush = 0.7f;
+        } else if (s_saude.drag_tool >= 0) {
+            s_face.open = 0.8f; s_face.happy = 0.4f;
+            s_face.curve = 0.4f; s_face.mouth = 0.35f;
+            s_face.gaze_x = (s_saude.drag_x - 116) / 90.0f;
+            s_face.gaze_y = (s_saude.drag_y - 124) / 90.0f;
+        } else {
+            s_face.open = 0.8f; s_face.happy = 0.7f;
+            s_face.blush = 0.8f; s_face.curve = 0.7f;
+            s_face.mouth = 0.3f;
         }
     }
     if (s_page == PAGE_CUIDAR && !s_jq.sleeping
@@ -2756,7 +2973,14 @@ void muse_pixel_render(const muse_pose_t *p) {
                                  || s_care_scene.grumble_ms >= 0
                                  || jq_dormir_too_tired(s_jq.needs.energy)
                                ? D_SONO : D_NEUTRO)
-                  : s_page == PAGE_SAUDE && s_care_scene.done ? D_SARCASTICO
+                  : s_page == PAGE_SAUDE
+                        && (s_saude.mode == JQ_SAUDE_RECUSA
+                            || s_saude.mode == JQ_SAUDE_INSISTIU) ? D_PUTO
+                  : s_page == PAGE_SAUDE
+                        && s_saude.sv.illness != JQ_ILL_NONE
+                        && s_saude.mode != JQ_SAUDE_CURADO ? D_SONO
+                  : s_page == PAGE_SAUDE && s_saude.drag_tool >= 0
+                        ? D_OUVINDO
                   : s_page == PAGE_COMER
                         && (s_care_scene.belly_ms >= 0
                             || s_care_scene.refuse_ms >= 0) ? D_PUTO
@@ -5413,6 +5637,332 @@ static uint16_t estudar_pixel(int lx, int ly) {
     return px;
 }
 
+/* ---- cena Saude e vacina: consultorio por codigo ---- */
+static int saude_tool_pixel(int tool, int cx, int cy, int big,
+                            int lx, int ly, uint16_t *out) {
+    int r = big ? 17 : 13;
+    if (tool == JQ_SAUDE_TOOL_TERMOMETRO) {
+        /* tubo inclinado com coluna vermelha e bulbo */
+        if (fg_seg(lx, ly, cx - r, cy + r, cx + r, cy - r,
+                   big ? 4.2f : 3.4f) > 0.25f) {
+            *out = rgb565(235, 245, 250);
+            if (fg_seg(lx, ly, cx - r, cy + r, cx, cy,
+                       big ? 2.0f : 1.6f) > 0.25f)
+                *out = rgb565(230, 60, 60);
+            return 1;
+        }
+        if (in_circle(lx, ly, cx - r, cy + r, big ? 6 : 5)) {
+            *out = rgb565(230, 60, 60); return 1;
+        }
+        return 0;
+    }
+    if (tool == JQ_SAUDE_TOOL_COLHER) {
+        if (fg_seg(lx, ly, cx - r, cy + r, cx + r / 3, cy - r / 3,
+                   big ? 3.4f : 2.6f) > 0.25f) {
+            *out = rgb565(200, 208, 220); return 1;
+        }
+        if (fg_ellipse_n(lx, ly, cx + r / 2, cy - r / 2,
+                         big ? 11 : 9, big ? 8 : 6) <= 1.0f) {
+            *out = rgb565(240, 110, 150); /* remedio rosinha */
+            if (fg_ellipse_n(lx, ly, cx + r / 2 - 3, cy - r / 2 - 2,
+                             3, 2) <= 1.0f)
+                *out = rgb565(255, 190, 210);
+            return 1;
+        }
+        return 0;
+    }
+    /* carimbo de vacina: cabo, corpo e estrela (sem agulha) */
+    if (lx >= cx - 4 && lx <= cx + 4 && ly >= cy - r && ly <= cy - 2) {
+        *out = rgb565(146, 96, 58); return 1;
+    }
+    if (in_circle(lx, ly, cx, cy - r - 2, big ? 7 : 6)) {
+        *out = rgb565(196, 130, 80); return 1;
+    }
+    if (in_rrect(lx, ly, cx - r, cy - 2, cx + r, cy + r - 4, 4)) {
+        *out = rgb565(80, 190, 120);
+        if (estudar_star(lx, ly, cx, cy + r / 3, big ? 9 : 7))
+            *out = rgb565(255, 248, 235);
+        return 1;
+    }
+    if (lx >= cx - r && lx <= cx + r && ly > cy + r - 4 && ly <= cy + r) {
+        *out = rgb565(52, 140, 90); return 1;
+    }
+    return 0;
+}
+static uint16_t saude_pixel(int lx, int ly) {
+    const uint16_t WHITE = rgb565(255, 248, 235), DARK = rgb565(52, 44, 58),
+                   GOLD = rgb565(255, 226, 140),
+                   GREEN = rgb565(110, 220, 140),
+                   RED = rgb565(226, 62, 70);
+    jq_saude_t *e = &s_saude;
+    int32_t today = saude_today();
+    int expired = jq_saude_expired(e, today);
+    int ill = e->sv.illness;
+    uint16_t out;
+    /* consultorio: parede clara, azulejo, piso xadrez */
+    uint16_t px = ly < 104 ? rgb565(214, 238, 246)
+                : ly < 150 ? rgb565(168, 214, 230)
+                           : ((lx / 18 + ly / 18) & 1)
+                                 ? rgb565(226, 220, 204)
+                                 : rgb565(198, 192, 176);
+    if (ly >= 104 && ly < 150 && (lx % 18 == 0 || ly % 18 == 0))
+        px = rgb565(140, 190, 210);
+    if (ly >= 100 && ly < 104) px = rgb565(120, 180, 200);
+    /* cruz vermelha a esquerda, osso a direita */
+    if (in_rrect(lx, ly, 10, 48, 40, 84, 6)) {
+        px = WHITE;
+        if (scene_cross(lx, ly, 25, 66, 11)) px = RED;
+    }
+    if (in_rrect(lx, ly, 193, 48, 223, 84, 6)) {
+        px = rgb565(252, 238, 196);
+        if (estudar_figure(2, lx, ly, 208, 66, 11, &out)) px = out;
+    }
+    /* balanca a direita */
+    if (in_rrect(lx, ly, 192, 124, 224, 150, 6)) {
+        px = rgb565(120, 205, 190);
+        if (in_circle(lx, ly, 208, 134, 9)) {
+            px = WHITE;
+            if (fg_seg(lx, ly, 208, 134, 213, 129, 1.6f) > 0.25f)
+                px = RED;
+        }
+    }
+    /* quadro da vacina com data e validade */
+    if (in_rrect(lx, ly, 52, 28, 180, 76, 7)) {
+        px = rgb565(146, 96, 58);
+        if (in_rrect(lx, ly, 56, 32, 176, 72, 5))
+            px = expired ? rgb565(252, 226, 190) : WHITE;
+        if (text_hit("VACINA", 96, 37, 2, lx, ly))
+            px = rgb565(60, 130, 190);
+        static const char *const MES[12] = {
+            "JAN","FEV","MAR","ABR","MAI","JUN",
+            "JUL","AGO","SET","OUT","NOV","DEZ" };
+        char l1[24], l2[24];
+        if (e->sv.vac_day > 0) {
+            int y1, m1, d1, y2, m2, d2;
+            jq_saude_civil(e->sv.vac_day, &y1, &m1, &d1);
+            jq_saude_civil(e->sv.vac_day + JQ_SAUDE_VAC_DAYS,
+                           &y2, &m2, &d2);
+            snprintf(l1, sizeof l1, "TOMOU %d %s", d1, MES[m1 - 1]);
+            snprintf(l2, sizeof l2, expired ? "VENCEU %d %s"
+                                           : "VALE %d %s",
+                     d2, MES[m2 - 1]);
+        } else if (e->sv.vac_day < 0) {
+            snprintf(l1, sizeof l1, "TOMOU");
+            snprintf(l2, sizeof l2, "EM DIA");
+        } else {
+            snprintf(l1, sizeof l1, "SEM DATA");
+            snprintf(l2, sizeof l2, "HORA DE TOMAR");
+        }
+        if (text_hit(l1, 96, 50, 1, lx, ly)) px = DARK;
+        if (text_hit(l2, 96, 60, 1, lx, ly))
+            px = expired ? rgb565(210, 90, 40) : rgb565(60, 160, 90);
+        if (expired) {
+            if (in_circle(lx, ly, 158, 52, 13)) px = rgb565(250, 160, 60);
+            if (text_hit("!", 158, 45, 3, lx, ly)) px = WHITE;
+        } else {
+            if (in_circle(lx, ly, 158, 52, 13)) px = rgb565(80, 200, 120);
+            if (fg_seg(lx, ly, 151, 52, 156, 58, 2.6f) > 0.25f
+                || fg_seg(lx, ly, 156, 58, 166, 45, 2.6f) > 0.25f)
+                px = WHITE;
+        }
+    }
+    /* titulo em pilula */
+    const char *title =
+        e->mode == JQ_SAUDE_MEDINDO ? "ESPERA.."
+        : e->mode == JQ_SAUDE_RESULTADO
+              ? (e->fever ? "TA DODOI" : "TUDO BEM!")
+        : e->mode == JQ_SAUDE_GLUP ? "GLUP!"
+        : e->mode == JQ_SAUDE_CURADO ? "SAROU!"
+        : e->mode == JQ_SAUDE_RECUSA ? "NAO PRECISO!"
+        : e->mode == JQ_SAUDE_INSISTIU ? "HUNF!"
+        : e->mode == JQ_SAUDE_PIC ? "JA FOI!"
+        : e->mode == JQ_SAUDE_CONSOLO ? "FAZ CARINHO"
+        : e->mode == JQ_SAUDE_SELO ? "QUE CORAGEM!"
+        : e->mode == JQ_SAUDE_EM_DIA ? "VACINA EM DIA"
+        : jq_saude_medinho(e) ? "AI, MEDINHO"
+        : ill == JQ_ILL_RESFRIADO ? "ATCHIM.."
+        : ill == JQ_ILL_PULGA ? "QUE COCEIRA"
+        : ill == JQ_ILL_BARRIGA ? "AI, BARRIGA"
+        : expired ? "VACINA VENCEU" : "TUDO BEM!";
+    int tw = (int)strlen(title) * 8 + 14;
+    if (in_rrect(lx, ly, 116 - tw / 2, 6, 116 + tw / 2, 24, 9)) px = DARK;
+    if (text_hit(title, 116, 10, 2, lx, ly))
+        px = e->mode == JQ_SAUDE_CURADO || e->mode == JQ_SAUDE_SELO
+                 || e->mode == JQ_SAUDE_EM_DIA ? GREEN
+             : ill != JQ_ILL_NONE || expired ? GOLD : WHITE;
+
+    /* mesinha de exame */
+    if (lx >= 40 && lx <= 192 && ly >= 150 && ly <= 158)
+        px = ly <= 152 ? rgb565(110, 180, 220) : rgb565(80, 140, 190);
+    if (lx >= 54 && lx <= 62 && ly > 158 && ly <= 196)
+        px = rgb565(90, 110, 130);
+    if (lx >= 170 && lx <= 178 && ly > 158 && ly <= 196)
+        px = rgb565(90, 110, 130);
+
+    /* Juquinha: pulinhos curado, tremida no medinho, cabeca de
+     * lado na pulga/recusa (faixas do Estudar) */
+    int dog_dx = 72, dog_dy = 64, tilt = 0;
+    if (e->mode == JQ_SAUDE_CURADO)
+        dog_dy -= (int)(5.0f * fabsf(sinf(e->mode_ms * 0.0105f)));
+    if (jq_saude_medinho(e))
+        dog_dx += (int)(2.0f * sinf(s_t * 30.0f));
+    if (ill == JQ_ILL_PULGA && e->mode == JQ_SAUDE_NORMAL) tilt = 9;
+    if (e->mode == JQ_SAUDE_RECUSA || e->mode == JQ_SAUDE_INSISTIU)
+        tilt = -12; /* vira a cara */
+    if (estudar_dog(lx, ly, dog_dx, dog_dy, 88, tilt, &out)) px = out;
+
+    /* sintomas por codigo */
+    if (ill == JQ_ILL_RESFRIADO && e->mode != JQ_SAUDE_CURADO) {
+        if (in_circle(lx, ly, 116, 118, 5)) px = rgb565(250, 140, 160);
+        int gy = 126 + (int)(fmodf(s_t * 16.0f, 12.0f));
+        if (in_circle(lx, ly, 122, gy, 3)) px = rgb565(140, 210, 250);
+        if (lx >= 84 && lx <= 148 && ly >= 136 && ly <= 146)
+            px = ((lx / 8) & 1) ? rgb565(226, 84, 84)
+                                : rgb565(250, 160, 160); /* cachecol */
+    }
+    if (ill == JQ_ILL_PULGA && e->mode != JQ_SAUDE_CURADO) {
+        for (int i = 0; i < 5; i++) {
+            float ph = fmodf(s_t * 1.4f + i * 0.37f, 1.0f);
+            int fx = 62 + i * 26 + (int)(6.0f * sinf(s_t * 3.0f + i));
+            int fy = 128 - (int)(22.0f * sinf(3.14159f * ph));
+            if (in_circle(lx, ly, fx, fy, 3)) px = DARK;
+            if (fg_seg(lx, ly, fx - 4, fy + 4, fx + 4, fy - 4, 1.2f)
+                    > 0.25f)
+                px = DARK;
+        }
+    }
+    if (ill == JQ_ILL_BARRIGA && e->mode != JQ_SAUDE_CURADO) {
+        float a = s_t * 4.0f;
+        for (int i = 0; i < 3; i++) {
+            float a0 = a + i * 2.1f;
+            int rx = 116 + (int)((6 + i * 4) * cosf(a0));
+            int ry = 146 + (int)((4 + i * 3) * sinf(a0));
+            if (in_circle(lx, ly, rx, ry, 3))
+                px = rgb565(90, 200, 110); /* redemoinho verde */
+        }
+    }
+    /* curativo depois do carimbo */
+    if (e->mode == JQ_SAUDE_PIC || e->mode == JQ_SAUDE_CONSOLO
+        || e->mode == JQ_SAUDE_SELO) {
+        if (in_rrect(lx, ly, 142, 122, 162, 134, 4)) {
+            px = rgb565(252, 220, 180);
+            if (scene_cross(lx, ly, 152, 128, 5)) px = RED;
+        }
+    }
+    if (e->mode == JQ_SAUDE_PIC) {
+        if (text_hit("PIC!", 186, 104, 2, lx, ly)) px = DARK;
+        for (int i = 0; i < 3; i++)
+            if (estudar_star(lx, ly, 164 + i * 16, 96 - i * 8, 7))
+                px = rgb565(250, 200, 60);
+    }
+    /* termometro medindo: coluna sobe em 2 s */
+    if (e->mode == JQ_SAUDE_MEDINDO) {
+        if (saude_tool_pixel(JQ_SAUDE_TOOL_TERMOMETRO, 104, 132, 1,
+                             lx, ly, &out))
+            px = out;
+        float k = e->mode_ms / (float)JQ_SAUDE_MEDIR_MS;
+        if (k > 1.0f) k = 1.0f;
+        int top = 140 - (int)(22.0f * k);
+        if (lx >= 110 && lx <= 113 && ly >= top && ly <= 140)
+            px = RED;
+    }
+    /* selo do resultado */
+    if (e->mode == JQ_SAUDE_RESULTADO) {
+        if (in_rrect(lx, ly, 168, 92, 224, 122, 7))
+            px = e->fever ? rgb565(250, 160, 60) : rgb565(80, 200, 120);
+        if (text_hit(e->fever ? "FEBRE" : "SEM", 196, 97, 2, lx, ly))
+            px = WHITE;
+        if (text_hit(e->fever ? "38.9" : "FEBRE", 196, 109, 2, lx, ly))
+            px = WHITE;
+    }
+    /* curado: +40 e coracoes */
+    if (e->mode == JQ_SAUDE_CURADO) {
+        float k = e->mode_ms / 1400.0f;
+        if (k > 1.0f) k = 1.0f;
+        if (text_hit("+40", 188, 118 - (int)(22.0f * k), 2, lx, ly))
+            px = GREEN;
+        for (int i = 0; i < 3; i++) {
+            int hx = 52 + i * 64, hy = 128 - (int)(40.0f * k) - i * 8;
+            if (scene_heart(lx, ly, hx, hy, 6))
+                px = rgb565(255, 106, 138);
+        }
+    }
+
+    /* faixa de baixo: cartas, consolo ou selo */
+    if (e->mode == JQ_SAUDE_CONSOLO) {
+        int hearts = e->sv.consolo == 0xFF ? 3 : e->sv.consolo;
+        for (int i = 0; i < 3; i++) {
+            int hx = 88 + i * 28;
+            if (scene_heart(lx, ly, hx, 182, 9))
+                px = i < hearts ? rgb565(255, 80, 120)
+                                : rgb565(200, 190, 200);
+        }
+        for (int i = 0; i < 3; i++) {
+            float k = fmodf(s_t * 0.5f + i / 3.0f, 1.0f);
+            if (scene_heart(lx, ly, 70 + i * 44,
+                            140 - (int)(36.0f * k), 5))
+                px = rgb565(255, 140, 170);
+        }
+    } else if (e->mode == JQ_SAUDE_SELO) {
+        /* medalha de coragem com fita */
+        if (in_tri(lx, ly, 98, 158, 116, 158, 104, 196))
+            px = rgb565(80, 130, 240);
+        if (in_tri(lx, ly, 116, 158, 134, 158, 128, 196))
+            px = rgb565(60, 110, 220);
+        if (in_circle(lx, ly, 116, 170, 19)) px = rgb565(250, 200, 60);
+        if (in_circle(lx, ly, 116, 170, 15)) px = rgb565(255, 220, 110);
+        if (estudar_star(lx, ly, 116, 170, 11)) px = WHITE;
+        if (in_rrect(lx, ly, 76, 192, 156, 206, 6)) px = DARK;
+        if (text_hit("CORAGEM", 116, 196, 2, lx, ly)) px = GOLD;
+    } else {
+        for (int i = 0; i < JQ_SAUDE_TOOL_COUNT; i++) {
+            int x = JQ_SAUDE_CARD_X0 + i * JQ_SAUDE_CARD_DX;
+            int y = JQ_SAUDE_CARD_Y;
+            if (e->wiggle_tool == i && e->wiggle_ms >= 0)
+                x += (int)(3.0f * sinf(e->wiggle_ms * 0.05f));
+            if (!in_rrect(lx, ly, x, y, x + JQ_SAUDE_CARD_W - 1,
+                          y + JQ_SAUDE_CARD_H - 1, 8))
+                continue;
+            int inner = in_rrect(lx, ly, x + 3, y + 3,
+                                 x + JQ_SAUDE_CARD_W - 4,
+                                 y + JQ_SAUDE_CARD_H - 4, 6);
+            int highlight = (i == JQ_SAUDE_TOOL_CARIMBO && expired)
+                || (i == JQ_SAUDE_TOOL_COLHER
+                    && e->mode == JQ_SAUDE_RESULTADO && e->fever);
+            int dim = (i == JQ_SAUDE_TOOL_CARIMBO && !expired)
+                || (i == JQ_SAUDE_TOOL_COLHER && e->sv.refusals >= 2)
+                || e->mode == JQ_SAUDE_GLUP;
+            px = !inner ? (highlight ? rgb565(250, 180, 60) : GOLD)
+                        : dim ? rgb565(210, 204, 196) : WHITE;
+            if (e->drag_tool != i
+                && saude_tool_pixel(i, x + JQ_SAUDE_CARD_W / 2,
+                                    y + JQ_SAUDE_CARD_H / 2, 0,
+                                    lx, ly, &out))
+                px = dim ? dim565(out, 45) : out;
+        }
+        /* ferramenta arrastada segue o dedo, maior */
+        if (e->drag_tool >= 0) {
+            int tx = e->drag_tool == JQ_SAUDE_TOOL_CARIMBO ? 150
+                                                           : JQ_SAUDE_MOUTH_X;
+            int ty = e->drag_tool == JQ_SAUDE_TOOL_CARIMBO ? 116
+                                                           : JQ_SAUDE_MOUTH_Y;
+            float ring = fg_ellipse_n(lx, ly, tx, ty, 34, 34);
+            if (ring <= 1.0f && ring > 0.88f && ((lx + ly) / 6) % 2 == 0)
+                px = rgb565(255, 200, 70); /* alvo */
+            if (saude_tool_pixel(e->drag_tool, e->drag_x, e->drag_y, 1,
+                                 lx, ly, &out))
+                px = out;
+        }
+    }
+    /* voltar padrao */
+    if (in_circle(lx, ly, 116, 214, 11)) {
+        int dx = lx - 116, dy = ly - 214, ay = dy < 0 ? -dy : dy;
+        return (ay <= 1 && dx >= -5 && dx <= 5)
+            || (dx - ay >= -5 && dx - ay <= -4 && ay <= 4) ? WHITE : DARK;
+    }
+    return px;
+}
+
 static uint16_t care_scene_pixel(int lx, int ly) {
     const uint16_t WHITE = rgb565(255, 248, 235), DARK = rgb565(52, 44, 58),
                    GOLD = rgb565(255, 226, 140);
@@ -6719,6 +7269,7 @@ static uint16_t pixel_at(int lx, int ly, int hx, int hy) {
         return rgb565(v, v, v);
     }
     if (s_page == PAGE_ESTUDAR) return estudar_pixel(lx, ly);
+    if (s_page == PAGE_SAUDE) return saude_pixel(lx, ly);
     if (s_page == PAGE_BRINCAR) return game_pixel(lx, ly);
     if (care_scene_is_page(s_page)) return care_scene_pixel(lx, ly);
     if (s_page == PAGE_MENU) return ui_fidgets_pixel(lx, ly, hx, hy);
@@ -6879,6 +7430,7 @@ int juquinha_redraw_mode(void) {
           || s_page == PAGE_BANHO /* ferramentas idem */
           || s_page == PAGE_DORMIR /* cobertor/cordinha idem */
           || s_page == PAGE_ESTUDAR /* cartas/voo idem */
+          || s_page == PAGE_SAUDE /* ferramentas idem */
           || fg_page_index() >= 0 /* linha fina branca: parcial perde */
             ? JQ_REDRAW_KIND_ANIMATED : JQ_REDRAW_KIND_PARTIAL;
     unsigned sig = kind == JQ_REDRAW_KIND_STATIC ? cfg_signature() : 0;
@@ -6898,7 +7450,8 @@ int juquinha_full_redraw(void) {
         || s_page == PAGE_NAVEGACAO || s_page == PAGE_MENU
         || s_page == PAGE_CUIDAR || s_page == PAGE_HOME
         || s_page == PAGE_COMER || s_page == PAGE_BANHO
-        || s_page == PAGE_DORMIR || s_page == PAGE_ESTUDAR;
+        || s_page == PAGE_DORMIR || s_page == PAGE_ESTUDAR
+        || s_page == PAGE_SAUDE;
 }
 
 void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int y1) {

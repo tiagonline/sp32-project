@@ -292,11 +292,11 @@ int main(void) {
         assert(!s.banho_clean_blocked);
     }
 
-    /* Saude: um toque aplica, o seguinte volta, sem repetir. */
+    /* Saude interativa (jq_saude.h): toque nao aplica remedio nem
+     * paga +40 por entrada; e gesto nas ferramentas. */
     jq_care_scene_start(&s, JQ_CARE_SCENE_SAUDE);
-    assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_REWARD && s.done);
-    assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_RETURN);
-    assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_RETURN);
+    assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_NONE && !s.done);
+    assert(jq_care_scene_tap(&s) == JQ_CARE_ACT_NONE && !s.rewarded);
 
     /* Dormir: gesto de banho nao faz nada; acordado na cama, toque
      * no Juquinha so balanca (a regra nova e 3 toques dormindo). */

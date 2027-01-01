@@ -159,6 +159,24 @@ void jq_event(jq_state_t *st, jq_event_t ev, uint32_t dt_ms) {
         n->health = clampi(n->health + 40, 0, 100);
         set_transient(st, JQ_EMO_SARCASTIC, 3000); /* remedio e ruim */
         break;
+    case JQ_EV_MED_REFUSE:
+        /* Insistiu no remedio sem precisar: -5 de humor, saude intacta. */
+        n->mood = clampi(n->mood - 5, -100, 100);
+        set_transient(st, JQ_EMO_ANGRY, 3000);
+        break;
+    case JQ_EV_ILL_DRAIN: {
+        /* Doenca tira devagar ate o piso 30: ele nunca morre. */
+        int pts = (int)dt_ms;
+        if (pts > 0 && n->health > 30) {
+            n->health -= pts;
+            if (n->health < 30) n->health = 30;
+        }
+        break;
+    }
+    case JQ_EV_VACCINE:
+        n->mood = clampi(n->mood + 5, -100, 100);
+        set_transient(st, JQ_EMO_HAPPY, 3000);
+        break;
     case JQ_EV_SLEEP:
         st->sleeping = !st->sleeping;
         st->emotion_ms = 0;

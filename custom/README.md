@@ -1364,3 +1364,54 @@ toque nas cartas com dedo real, voo da resposta e cabeça torta
 a 12,5 fps e som/vibração só provam na placa pareada; sessão em
 RAM (reiniciar zera progresso e contador); roteiro em
 `../docs/roteiro-de-teste.md`.
+
+## Saúde e vacina interativa (31/12/2026, mockup aprovado pelo Ti)
+
+Sem commit nesta etapa (aguardando o "Sobe pro GitHub" do Ti).
+Consultório desenhado por código (parede, azulejo, piso xadrez,
+cruz vermelha, quadro da vacina com data/validade, balança,
+mesinha de exame; zero sprite novo), no molde da sala de aula.
+Três cartas-ferramenta (máx. 3 opções + voltar): termômetro
+arrastável mede em 2 s (febre em resfriado/dor de barriga, selo
+laranja e colher acende; pulga/saudável sem febre, selo verde,
+sem prêmio), colher arrastável até a boca (GLUP! com cartas
+travadas 1 s, curado com pulinhos, corações e +40 pelo
+`JQ_EV_MEDICINE` intacto, doença some; na cena a cara é feliz,
+fora dela a sarcástica do núcleo fica), carimbo de vacina sem
+agulha (vencida acende o carimbo e o quadro fica laranja com
+"!"; medinho tremendo olhando o carimbo, PIC! de olho fechado
+com estrelinhas, curativo, consolo com carinho do dedo enchendo
+3 corações a 0,9 s por coração sem apagar ao parar, selo de
+coragem com medalha e prêmio de 1 `JQ_EV_PET`; em dia o carimbo
+apaga e tocar mostra VACINA EM DIA). Recusa do remédio sem
+precisar: 1ª vez no dia vira a cara sem custo, insistir dá bico,
+−5 de humor uma vez por dia (`JQ_EV_MED_REFUSE`) e colher
+apagada; remédio aceito com doença ou saúde <60, pulga cura com
+a mesma colher. Doenças (resfriado de cachecol, pulguinhas
+pulando, redemoinho verde na barriga) tiram −1 de saúde a cada
+30 min com piso 30 (`JQ_EV_ILL_DRAIN`): ele nunca morre, sem
+fim de jogo. Sorteio 1x/dia (3% com vacina em dia, 20% vencida,
+uma doença por vez), validade de 30 dias. Anti-farm persistente
+na chave própria `juquinha/saude` (`jq_saude.h`; simulador:
+arquivo `.saude` ao lado de `JQ_SIM_SAVE`), sem tocar no
+`jq_save_t` de 48 bytes: doença, vacina, consolo pendente e
+recusa do dia salvos; save antigo sem a chave começa sem doença
+e com 30 dias de folga; sem relógio não vence nem sorteia e a
+vacina tomada sem hora é datada quando a hora chegar; relógio
+voltando ajusta a data; desligado, no máximo 1 sorteio e 1 dia
+de dano na volta. O +40 a cada entrada da Saúde antiga deixou
+de existir; o bloco Saúde de `test_care_scenes.c` virou o novo
+fluxo (toque não aplica remédio). Eventos novos no fim do enum
+(`JQ_EV_MED_REFUSE`, `JQ_EV_ILL_DRAIN`, `JQ_EV_VACCINE`).
+`PAGE_SAUDE` no redesenho animado (12,5 fps) e no full redraw.
+Lógica nova em `jq_saude.h` + `test_saude.c` (18ª suíte:
+vencimento, sorteio 1x/dia e chances, piso 30, recusa,
+anti-farm, save antigo de 48 bytes, relógio ausente). 18/18
+suítes verdes (`gcc -std=c11 -Wall -Wextra -Werror`),
+`install_v3.sh` idempotente, build do simulador OK. Screenshots
+reais redondos 466×466 conferidos um a um:
+`sim-saude-{saudavel,vencida,resfriado,pulga,barriga,medindo,febre,colher,curado,recusa,medinho,pic,consolo,selo,em-dia}-redonda.png`
+(`JQ_SIM_PAGE=saude`, `JQ_SIM_SAUDE=<estado>`). Limites: arrastar
+ferramenta e carinho do consolo com dedo real a 12,5 fps,
+som/vibração e NVS/relógio reais só provam na placa pareada;
+roteiro em `../docs/roteiro-de-teste.md`.

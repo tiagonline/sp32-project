@@ -1351,8 +1351,9 @@ static inline int jq_care_scene_tap(jq_care_scene_t *s) {
          * (tratado acima pelo done) e nao avanca etapa. */
         return JQ_CARE_ACT_NONE;
     case JQ_CARE_SCENE_SAUDE:
-        s->progress = 100;
-        return jq_care_scene_finish(s);
+        /* Saude e gesto nas ferramentas (jq_saude.h); toque nao
+         * aplica remedio nem paga +40 por entrada. */
+        return JQ_CARE_ACT_NONE;
     default:
         return JQ_CARE_ACT_NONE;
     }

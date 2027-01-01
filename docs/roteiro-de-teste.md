@@ -150,3 +150,39 @@ Só prova na placa pareada; no simulador o gesto é com o mouse.
 7. Energia cai 8 uma vez por lição (no 1º acerto); saber sobe
    +4 por acerto, no máximo +20 por lição (conferir nas
    barrinhas da tela Cuidar).
+
+## Saúde e vacina interativa (31/12/2026)
+
+Só prova na placa pareada; no simulador o gesto é com o mouse.
+
+1. Cuidar > SAUDE: consultório com quadro da vacina (data que
+   tomou e validade), balança e 3 cartas (termômetro, colher,
+   carimbo). Entrar e sair sem fazer nada: nenhuma barrinha
+   sobe (o +40 por entrada acabou).
+2. Arrastar o termômetro até a boca: coluna sobe em ~2 s e sai
+   o selo. Dodói de resfriado/barriga: FEBRE 38.9 laranja e a
+   colher acende. Pulga/saudável: SEM FEBRE verde, sem prêmio.
+   Toque rápido na carta só balança; soltar longe devolve.
+3. Dodói (cachecol/gotinha, pulguinhas ou redemoinho): arrastar
+   a colher até a boca, GLUP! com cartas travadas ~1 s, sintoma
+   some, pulinhos, corações e +40 de saúde na tela Cuidar.
+4. Saudável e saúde alta: colher vira a cara (NAO PRECISO!) sem
+   custo na 1ª vez do dia; insistir dá HUNF!, −5 de humor uma
+   vez e a colher apaga até o dia seguinte. Saúde abaixo de 60
+   aceita o remédio mesmo sem doença.
+5. Vacina vencida (quadro laranja com "!"): arrastar o carimbo
+   até o corpo, ele treme de medinho olhando; soltando, PIC! de
+   olho fechado com estrelinhas e curativo, sem agulha nenhuma.
+   Depois, carinho com o dedo se movendo sobre ele enche 3
+   corações (parar não apaga); sair e voltar retoma o consolo.
+   Completando: medalha de coragem e carinho/humor sobem uma
+   vez só. Em dia: carimbo apagado, tocar mostra VACINA EM DIA.
+6. Doença tira −1 de saúde a cada 30 min e para no piso 30:
+   deixar dodói um dia e conferir que nunca passa disso nem
+   existe fim de jogo. Desligar e religar: doença, vacina,
+   consolo e recusa do dia continuam (chave juquinha/saude na
+   NVS); voltar de dias fora sorteia no máximo 1 vez e cobra no
+   máximo 1 dia de dano.
+7. Sem relógio sincronizado: vacina não vence nem sorteia
+   doença; ao sincronizar, a data da vacina tomada sem hora é
+   carimbada e o quadro passa a mostrar as datas certas.
