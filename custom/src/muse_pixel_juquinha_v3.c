@@ -67,6 +67,7 @@
  * na placa, arquivo JQ_SIM_SAVE no simulador) e minijogos Pega a
  * Jabuticaba e Continhas (jq_games.h).
  *   JQ_SIM_PAGE=cuidar|brincar|estudar (seed fixa)
+ *   JQ_SIM_PEDIDOS=fome|sono|sujeira|carinho|dodoi|tedio (Home)
  *   JQ_SIM_ESTUDAR=pensando|acertou|errou|voltou|nota|cansado|
  *                  cheia|cores|figura|abc
  * Cenas proprias de cuidado (27/12/2026, pedido do Ti): Comer,
@@ -218,6 +219,7 @@
 #include "jq_save.h"
 #include "jq_caption.h"
 #include "jq_haptic.h"
+#include "jq_pedidos.h"
 #include "jq_sky.h"
 #include "jq_ui.h"
 #include "jq_fgdraw.h"
@@ -294,6 +296,9 @@ static int s_last_trio[3] = { -1, -1, -1 }; /* sequencia anterior */
 static jq_comer_meal_t s_meal; /* anti-farm da refeicao (sessao) */
 static jq_dormir_session_t s_dormir; /* anti-farm do Dormir (sessao) */
 static jq_banho_session_t s_banho;   /* anti-farm do Banho (sessao) */
+static jq_pedidos_t s_ped;           /* ele pedindo as coisas (RAM) */
+static float s_ped_t0;               /* quando o balao abriu */
+static int s_sem_choro;              /* carente na Home: abatido, sem choro */
 static void care_scene_apply(int act);
 static float s_care_refuse_until = -1.0f; /* recusa energia < 20 */
 static const char *s_care_refuse_text = "";
@@ -340,6 +345,7 @@ static int s_cfg_brightness = 75, s_cfg_volume = 60, s_cfg_speaker = 1;
 static int s_cfg_wifi_on, s_cfg_haptics = 1, s_cfg_sons = 1;
 static int s_snd_queue; /* 1 = som de cuidado: pode entrar na fila */
 static void care_play_sound(jq_fidget_sound_t snd);
+static void care_play_sound_vol(jq_fidget_sound_t snd, float forca);
 static int s_cfg_ble_on;
 static muse_wifi_status_t s_cfg_wifi;
 static muse_ble_status_t s_cfg_ble;
@@ -1050,6 +1056,33 @@ static void pet_load(void) {
     jq_saude_save_t sv;
     jq_saude_load(&s_saude, saude_store_read(&sv) ? &sv : NULL);
 }
+/* Ele pedindo as coisas: decide o balao da Home e o som (uma vez). */
+static void pedidos_tick(void) {
+    jq_ped_in_t in = {
+        .satiety = s_jq.needs.satiety, .energy = s_jq.needs.energy,
+        .hygiene = s_jq.needs.hygiene, .affection = s_jq.needs.affection,
+        .health = s_jq.needs.health,
+        .doente = s_saude.sv.illness != JQ_ILL_NONE,
+        .dormindo = s_jq.sleeping,
+        .comer_recusa = jq_comer_meal_blocked(&s_meal, s_jq.needs.satiety),
+        .banho_recusa = jq_banho_session_blocked(&s_banho,
+                                                 s_jq.needs.hygiene),
+        .brincar_recusa = jq_brincar_too_tired(s_jq.needs.energy)
+            || s_brincar.turns >= JQ_BRINCAR_LIMITE,
+    };
+    int antes = s_ped.visivel;
+    uint32_t desde = s_ped.desde;
+    jq_pedido_t som = jq_pedidos_step(&s_ped, &in, (uint32_t)s_t,
+        s_page == PAGE_HOME && s_popup_until <= s_t,
+        s_hour >= 22 || s_hour < 6);
+    if (s_ped.visivel && (!antes || s_ped.desde != desde)) s_ped_t0 = s_t;
+    if (som) { /* baixinho: metade da amplitude dos sons do Cuidar */
+        static const jq_fidget_sound_t SOM[JQ_PED_COUNT] = {
+            JQ_SND_NONE, JQ_SND_PED_DODOI, JQ_SND_PED_FOME, JQ_SND_BOCEJO,
+            JQ_SND_PED_SUJEIRA, JQ_SND_PED_CARINHO, JQ_SND_PED_TEDIO };
+        care_play_sound_vol(SOM[som], 0.15f);
+    }
+}
 static void pet_tick(uint32_t dt_ms) {
     if (s_pending_at && clock_now()) {
         jq_save_catch_up(&s_jq, s_pending_at, clock_now());
@@ -1093,6 +1126,7 @@ static void pet_tick(uint32_t dt_ms) {
         was_sleeping = s_jq.sleeping;
         jq_estudar_tick(&s_estudar, dt_ms);
     }
+    pedidos_tick();
     if (s_t - s_saved_t > 120.0f) pet_save(); /* poupa a flash */
 }
 static float s_blink;
@@ -1160,12 +1194,15 @@ static void care_scene_open(int i) {
 /* Aplica o resultado de um toque/esfregada na cena: recompensa uma
  * vez (evento + save), acordar e/ou voltar pra Cuidar. */
 static void care_play_sound(jq_fidget_sound_t snd) {
+    care_play_sound_vol(snd, 0.85f);
+}
+static void care_play_sound_vol(jq_fidget_sound_t snd, float forca) {
     static int16_t buf[4800]; /* 300 ms a 16 kHz: o maior e o bocejo */
     if (!s_cfg_sons) return; /* Configs > Sons cala o Cuidar tambem */
     /* no cuidado, o clique seco e o zumbido dos fidgets viram sons macios */
     if (snd == JQ_SND_CLICK) snd = JQ_SND_TOQUE;
     if (snd == JQ_SND_BUZZ) snd = JQ_SND_HUMHUM;
-    int n = jq_fidget_sound_render(snd, 0.85f, 0.0f, 16000, buf, 4800);
+    int n = jq_fidget_sound_render(snd, forca, 0.0f, 16000, buf, 4800);
     if (n <= 0) return;
     s_snd_queue = 1; /* ex.: pop do acerto + vitoria: os dois tocam */
     juquinha_fidget_sound_pcm(buf, n, 16000);
@@ -1920,6 +1957,21 @@ static void ensure_init(void) {
                     s_care_scene.yawn_ms = 950; /* abre no avanco do sim */
             }
         }
+        if (p == PAGE_HOME) { /* JQ_SIM_PEDIDOS: pedido forcado */
+            const char *pd = getenv("JQ_SIM_PEDIDOS");
+            if (pd) {
+                s_jq.needs.satiety = s_jq.needs.energy = 80;
+                s_jq.needs.hygiene = s_jq.needs.affection = 80;
+                s_jq.needs.health = 80;
+                s_jq.sleeping = 0;
+                if (!strcmp(pd, "fome")) s_jq.needs.satiety = 40;
+                else if (!strcmp(pd, "sono")) s_jq.needs.energy = 40;
+                else if (!strcmp(pd, "sujeira")) s_jq.needs.hygiene = 40;
+                else if (!strcmp(pd, "carinho")) s_jq.needs.affection = 20;
+                else if (!strcmp(pd, "dodoi")) s_jq.needs.health = 40;
+                else if (!strcmp(pd, "tedio")) s_jq.needs.affection = 45;
+            }
+        }
         goto_page(p);
         const char *anim = getenv("JQ_SIM_AOD_ANIM");
         s_aod_start = anim ? -0.6f * (float)atof(anim) : -10.0f;
@@ -2223,6 +2275,25 @@ static void cfg_touch(int phase, int lx, int ly, uint32_t now) {
     }
 }
 
+/* Tocou no balao: vai direto pra cena certa (carinho e na Home). */
+static void ped_abrir(jq_pedido_t k, uint32_t now) {
+    if (k == JQ_PED_CARINHO) {
+        jq_event(&s_jq, JQ_EV_PET, 0);
+        care_play_sound(JQ_SND_AU);
+        return;
+    }
+    care_play_sound(JQ_SND_TOQUE);
+    if (k == JQ_PED_TEDIO) {
+        jq_brincar_open(&s_brincar, s_jq.needs.energy, s_env == ENV_CHUVA,
+                        now ^ (uint32_t)time(NULL));
+        goto_page(PAGE_BRINCAR);
+        return;
+    }
+    /* indices de CARE[]: comer, banho, saude, dormir */
+    care_scene_open(k == JQ_PED_FOME ? 0 : k == JQ_PED_SUJEIRA ? 1
+                    : k == JQ_PED_DODOI ? 4 : 5);
+}
+
 void juquinha_ui_touch(int phase, int sx, int sy) {
     ensure_init();
     int lx = sx * JQ_ART_W / 466, ly = sy * JQ_ART_W / 466;
@@ -2511,9 +2582,15 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
         }
         return;
     }
+    if (s_page == PAGE_HOME && jq_pedidos_hit(&s_ped, lx, ly)) {
+        ped_abrir(jq_pedidos_tocar(&s_ped, (uint32_t)s_t), now);
+        return;
+    }
     if (s_page == PAGE_HOME) {
         int dx = lx - MOON_X, dy = ly - MOON_Y;
-        if (dx * dx + dy * dy < 18 * 18) { goto_page(PAGE_AOD); return; }
+        /* com pedido na tela a Lua some: o toque dela some junto */
+        if (!jq_pedidos_visivel(&s_ped)
+            && dx * dx + dy * dy < 18 * 18) { goto_page(PAGE_AOD); return; }
         jq_nav_t d = jq_nav_home_hit(lx, ly);
         if (d != JQ_NAV_NONE) { goto_page(nav_dest_page(d)); return; }
     } else {
@@ -2564,6 +2641,138 @@ static int dog_for_emotion(jq_emotion_t e) {
     }
 }
 
+/* ---- Ele pedindo as coisas: gestos e balao na Home ------------- */
+static jq_pedido_t ped_na_tela(void) {
+    return s_page == PAGE_HOME ? jq_pedidos_visivel(&s_ped) : JQ_PED_NADA;
+}
+static int ped_traco(int lx, int ly, float ax, float ay, float bx, float by,
+                     float w) {
+    float dx = bx - ax, dy = by - ay;
+    float t = ((lx - ax) * dx + (ly - ay) * dy) / (dx * dx + dy * dy + 0.001f);
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    float ex = lx - ax - t * dx, ey = ly - ay - t * dy;
+    return ex * ex + ey * ey <= w * w / 4;
+}
+/* traco claro com contorno escuro: le no dia, na noite e na chuva */
+static uint16_t ped_risco(uint16_t px, int lx, int ly, float ax, float ay,
+                          float bx, float by) {
+    if (ped_traco(lx, ly, ax, ay, bx, by, 3.6f)) px = rgb565(74, 42, 34);
+    if (ped_traco(lx, ly, ax, ay, bx, by, 1.7f)) px = rgb565(255, 248, 235);
+    return px;
+}
+/* objetos do pedido, por cima da cena */
+static uint16_t ped_extras(uint16_t px, int lx, int ly) {
+    jq_pedido_t k = ped_na_tela();
+    if (!k) return px;
+    float t = s_t - s_ped_t0;
+    uint16_t dk = rgb565(74, 42, 34), cr = rgb565(255, 248, 235);
+    if (k == JQ_PED_FOME) { /* tigela e barriga roncando */
+        int cx = 48, cy = 172;
+        float ex = (lx - cx) / 19.0f, ey = (ly - cy) / 11.0f;
+        if (ly >= cy && ex * ex + ey * ey <= 1.15f) px = dk;
+        if (ly >= cy && ex * ex + ey * ey <= 0.86f) px = rgb565(232, 140, 40);
+        float fy = (ly - cy) / 5.0f;
+        if (ex * ex + fy * fy <= 1) px = dk;
+        if (ex * ex + fy * fy <= 0.7f) px = rgb565(150, 90, 50);
+        if (in_circle(lx, ly, cx - 6, cy - 1, 3)
+            || in_circle(lx, ly, cx + 2, cy - 3, 3)
+            || in_circle(lx, ly, cx + 8, cy, 2))
+            px = rgb565(186, 118, 62);
+        int w = ((int)(t * 8) % 2) * 2;
+        for (int lado = -1; lado <= 1; lado += 2)
+            for (int i = 0; i < 2; i++) {
+                float x = 116 + lado * (36 + i * 7 + w), y = 160;
+                px = ped_risco(px, lx, ly, x, y - 6, x + lado * 3, y - 2);
+                px = ped_risco(px, lx, ly, x + lado * 3, y - 2, x, y + 2);
+                px = ped_risco(px, lx, ly, x, y + 2, x + lado * 3, y + 6);
+            }
+    } else if (k == JQ_PED_SONO) { /* Z subindo */
+        for (int i = 0; i < 3; i++) {
+            int x = 62 - i * 11, y = 96 - i * 14 - (int)(t * 6) % 4;
+            int n = 5 + i * 2;
+            px = ped_risco(px, lx, ly, x, y, x + n, y);
+            px = ped_risco(px, lx, ly, x + n, y, x, y + n);
+            px = ped_risco(px, lx, ly, x, y + n, x + n, y + n);
+        }
+    } else if (k == JQ_PED_SUJEIRA) { /* manchas, mosquinhas, coceira */
+        static const int M[4][3] = {
+            { 96, 158, 5 }, { 138, 170, 4 }, { 132, 98, 4 }, { 88, 120, 3 } };
+        for (int i = 0; i < 4; i++)
+            if (in_circle(lx, ly, M[i][0], M[i][1], M[i][2])
+                && (((lx + ly) & 1)
+                    || in_circle(lx, ly, M[i][0], M[i][1], M[i][2] - 2)))
+                px = rgb565(126, 92, 58);
+        for (int i = 0; i < 2; i++) {
+            float a = t * 5 + i * 3.1f;
+            int x = (int)(116 + (i ? -56 : 52) * cosf(a * 0.7f));
+            int y = (int)(88 + i * 20 + 14 * sinf(a * 1.6f));
+            if (in_circle(lx, ly, x - 4, y - 3, 4)
+                || in_circle(lx, ly, x + 4, y - 3, 4))
+                px = rgb565(225, 240, 255);
+            if (in_circle(lx, ly, x, y, 4)) px = rgb565(30, 26, 34);
+        }
+        for (int i = 0; i < 3; i++)
+            px = ped_risco(px, lx, ly, 160 + i * 5, 112 + i * 9,
+                           169 + i * 5, 107 + i * 9);
+    } else if (k == JQ_PED_CARINHO) { /* patinhas encostadas no vidro */
+        uint16_t rosa = rgb565(240, 140, 150);
+        for (int lado = -1; lado <= 1; lado += 2) {
+            int x = 116 + lado * 46, y = 166;
+            if (in_circle(lx, ly, x, y, 15)) px = dk;
+            if (in_circle(lx, ly, x, y, 13)) px = cr;
+            if (in_circle(lx, ly, x, y + 4, 5)) px = rosa;
+            for (int j = -1; j <= 1; j++)
+                if (in_circle(lx, ly, x + j * 7, y - 6 + (j ? 2 : -1), 3))
+                    px = rosa;
+        }
+    } else if (k == JQ_PED_DODOI) { /* gotinha */
+        int x = 80, y = 106 + (int)(t * 6) % 4;
+        if (in_circle(lx, ly, x, y, 5)
+            || (ly < y && ly > y - 9 && abs(lx - x) <= (ly - (y - 9)) / 2))
+            px = rgb565(130, 200, 245);
+        if (in_circle(lx, ly, x - 1, y - 1, 1)) px = cr;
+    } else if (k == JQ_PED_TEDIO) { /* a bola que ele trouxe */
+        int cx = 57, cy = 172 - (int)(3 * fabsf(sinf(t * 6)));
+        if (in_circle(lx, ly, cx, cy, 14)) px = dk;
+        if (in_circle(lx, ly, cx, cy, 12)) {
+            px = rgb565(232, 72, 72);
+            if (abs(ly - cy) <= 2) px = cr;
+        }
+        if (in_circle(lx, ly, cx - 4, cy - 5, 3)) px = cr;
+    }
+    return px;
+}
+/* a carinha de cada pedido */
+static void ped_face(jq_face_t *to) {
+    jq_pedido_t k = ped_na_tela();
+    if (!k && !(s_sem_choro && (s_page == PAGE_HOME || s_page == PAGE_AOD)))
+        return;
+    float t = s_t - s_ped_t0;
+    int olha = ((int)(t / 0.8f)) & 1;
+    *to = jq_face_target(JQF_NEUTRO);
+    if (!k) k = JQ_PED_DODOI; /* carente sem balao: abatido, sem choro */
+    if (k == JQ_PED_FOME) {
+        to->mouth = 0.35f;
+        if (olha) { to->gaze_x = -1.0f; to->gaze_y = 0.9f; }
+    } else if (k == JQ_PED_SONO) { /* bocejo grande, olhinho fechando */
+        float u = fmodf(t, 2.4f);
+        to->mouth = u < 1.4f ? 1.0f : 0.1f;
+        to->open = u < 1.4f ? 0.0f : 0.4f;
+        to->happy = 0.0f; to->brow = 0.3f;
+    } else if (k == JQ_PED_SUJEIRA) {
+        to->open = 0.5f; to->curve = -0.1f; to->mouth = 0.2f;
+        to->gaze_y = -0.8f; to->gaze_x = sinf(t * 5);
+    } else if (k == JQ_PED_CARINHO) {
+        to->mouth = 0.4f; to->curve = 0.8f; to->blush = 1.0f; to->open = 1.0f;
+    } else if (k == JQ_PED_DODOI) {
+        to->open = 0.45f; to->brow = 0.6f; to->curve = -0.25f;
+        to->mouth = 0.05f; to->gaze_y = 0.5f;
+    } else {
+        to->mouth = 0.25f; to->open = 0.9f;
+        if (!olha) { to->gaze_x = -1.0f; to->gaze_y = 1.0f; }
+    }
+}
+
 static void face_update(uint32_t dt_ms) {
     static const jq_mood_face_t MOOD[D_COUNT] = {
         JQF_NEUTRO, JQF_FELIZ, JQF_NEUTRO, JQF_OUVINDO, JQF_NEUTRO, JQF_NEUTRO, JQF_NEUTRO,
@@ -2584,6 +2793,7 @@ static void face_update(uint32_t dt_ms) {
         to = jq_face_target(JQF_NEUTRO);
         to.open = 0.55f; to.brow = 0.5f; to.curve = -0.2f; to.blush = 0.4f;
     }
+    ped_face(&to);
     static int ready;
     if (!ready) { s_face = to; ready = 1; }
     jq_face_step(&s_face, &to, dt_ms ? dt_ms : 33);
@@ -3227,6 +3437,12 @@ void muse_pixel_render(const muse_pose_t *p) {
         s_dog = m == JQ_SQ_ANGRY ? D_PUTO : m == JQ_SQ_SQUEEZED ? D_SARCASTICO
               : m == JQ_SQ_HAPPY ? D_FELIZ : D_NEUTRO;
     }
+    /* Home e tela apagada: precisando de cuidado ele fica abatido, sem
+     * choro (bronca continua com a reacao de sempre) */
+    s_sem_choro = (s_page == PAGE_HOME || s_page == PAGE_AOD)
+        && s_jq.emotion == JQ_EMO_CRYING
+        && (s_jq.needs.health < 30 || s_jq.needs.affection < 20);
+    if ((s_sem_choro && s_dog == D_CHORO) || ped_na_tela()) s_dog = D_NEUTRO;
     if (s_page != s_ui_page) { s_ui_page = s_page; s_ui_t0 = s_t; } /* entrada */
     face_update(dt_ms);
     imu_tick();
@@ -7899,9 +8115,25 @@ static uint16_t pixel_at(int lx, int ly, int hx, int hy) {
     int tall = s_fr.dog_tall[s_page]; /* respirando (preparo) */
     int top = s_fr.dog_top[s_page];
     dy = top;
+    int torta = 0; /* cabeca inclinada por faixas, como no Estudar */
+    {
+        jq_pedido_t k = ped_na_tela();
+        if (k == JQ_PED_CARINHO /* chega perto da tela; com bafo de frio ou */
+            && s_temp_cold <= 0.15f && s_temp_heat <= 0.15f) { /* suor, nao:
+                                  esses efeitos ficam na posicao normal */
+            int g = span * 22 / 100;
+            dx -= g / 2; dy -= g - 4; span += g; tall += g;
+        }
+        if (k == JQ_PED_SUJEIRA) torta = (int)(8 * sinf((s_t - s_ped_t0) * 14));
+        if (k == JQ_PED_DODOI) torta = -6;
+    }
     if (lx >= dx && lx < dx + span && ly >= dy && ly < dy + tall) {
         int sx = (lx - dx) * JQ_DOG_W / span;
         int sy = (ly - dy) * JQ_DOG_W / tall;
+        if (torta && sy < 92) {
+            sx -= torta * (92 - sy) / 92;
+            sx = sx < 0 ? 0 : sx >= JQ_DOG_W ? JQ_DOG_W - 1 : sx;
+        }
         uint8_t idx = DOG_PIX[s_dog][sy * JQ_DOG_W + sx];
         if (idx) px = DOG_PAL[s_dog][idx];
         uint16_t fc;
@@ -7910,6 +8142,7 @@ static uint16_t pixel_at(int lx, int ly, int hx, int hy) {
     if (s_page == PAGE_CUIDAR && s_jq.sleeping) px = dim565(px, 45);
     px = clima_accessory(lx, ly, px);
     px = temp_dog_overlay(lx, ly, px);
+    px = ped_extras(px, lx, ly);
     /* coracoezinhos subindo quando ele esta feliz */
     if (s_page == PAGE_HOME && s_dog == D_FELIZ) {
         for (int i = 0; i < 3; i++) {
@@ -7939,13 +8172,42 @@ uint16_t muse_pixel_cell_rgb565(int x, int y) {
     return px;
 }
 
+/* Balaozinho de pensamento com a mesma bolinha do Cuidar. */
+static uint16_t ped_balao(uint16_t px, float fx, float fy) {
+    static const uint8_t C[JQ_PED_COUNT][3] = { {0,0,0},
+        {54,168,96}, {232,140,40}, {76,84,168}, {50,156,224},
+        {232,86,130}, {232,86,130} };
+    static const jq_icon_t I[JQ_PED_COUNT] = { JQI_LUA,
+        JQI_CRUZ, JQI_COMIDA, JQI_LUA, JQI_GOTA, JQI_CORACAO, JQI_BOLA };
+    /* duas bolinhas subindo da cabeca e a nuvem */
+    static const float D[3][3] = {
+        { 160, 106, 3.5f }, { 167, 96, 5.5f },
+        { JQ_PED_CX, JQ_PED_CY, JQ_PED_R } };
+    jq_pedido_t k = ped_na_tela();
+    float g = (s_t - s_ped_t0) / 0.4f;
+    uint16_t dk = rgb565(74, 42, 34), wh = rgb565(255, 250, 240);
+    for (int i = 0; i < 3; i++) {
+        float r = D[i][2] * (i == 2 ? ui_pop_in(s_t - s_ped_t0 - 0.16f)
+                                    : g > 0.3f * i ? 1.0f : 0.0f);
+        if (r <= 0) continue;
+        float d = ui_circle(fx - D[i][0], fy - D[i][1], r);
+        if (d < 2.2f) px = ui_mix(px, dk, ui_cov(d - 1.6f));
+        if (d < 0.5f) px = ui_mix(px, wh, ui_cov(d));
+    }
+    if (g > 0.8f)
+        px = ui_button(px, fx, fy, JQ_PED_CX, JQ_PED_CY, 19, C[k], I[k], 2);
+    return px;
+}
+
 static uint16_t ui_layer(uint16_t px, int hx, int hy) {
     if (s_popup_until > s_t) return px; /* popup de dado por cima */
     float fx = hx * 0.5f, fy = hy * 0.5f;
     /* caixa delimitadora dos botoes: fora dela nem chama ui_button */
     if (s_page == PAGE_HOME
         && !((fy >= 168 && fy <= 218) || (fy >= 46 && fy <= 90
-              && fx >= 182 && fx <= 226)))
+              && fx >= 182 && fx <= 226)
+             || (ped_na_tela() && fy >= 38 && fy <= 116
+                 && fx >= 150 && fx <= 220)))
         return px;
     if (s_page == PAGE_CUIDAR && (fy < 42 || fy > 238)) return px;
     static const uint8_t ROXO[3] = { 112, 98, 140 };
@@ -7954,6 +8216,7 @@ static uint16_t ui_layer(uint16_t px, int hx, int hy) {
                              NOITE[3] = { 76, 84, 168 };
         px = ui_button(px, fx, fy, JQ_NAV_CUIDAR_CX, JQ_NAV_CUIDAR_CY, 15, ROSA, JQI_CORACAO, 0);
         px = ui_button(px, fx, fy, JQ_NAV_MENU_CX, JQ_NAV_MENU_CY, 15, OURO, JQI_MENU, 1);
+        if (ped_na_tela()) return ped_balao(px, fx, fy);
         return ui_button(px, fx, fy, MOON_X, MOON_Y, 12, NOITE, JQI_LUA, 2);
     }
     if (s_page == PAGE_CUIDAR)

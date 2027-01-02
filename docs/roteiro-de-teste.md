@@ -245,3 +245,31 @@ Só prova na placa pareada; no simulador o gesto é com o mouse.
    vazar som nem vibração em segundo plano.
 5. Carente no Cuidar: carinha de dodói sem choro; fora do
    Cuidar, o choro continua como era.
+
+## Ele pedindo as coisas (02/01/2027)
+
+Só prova na placa pareada; no simulador o gesto é com o mouse.
+
+1. Home com uma necessidade abaixo de 60: balãozinho de pensamento
+   com a bolinha do Cuidar (fome, sono, sujeira, carinho, dodói,
+   bola), carinha combinando e som baixinho uma vez. Tocar no balão
+   abre a cena certa; carinho faz ali mesmo (+12) e a bola só volta
+   a ser pedida 10 min depois. Com pedido na tela, a Lua some (e o
+   toque dela também); o tempo de tela continua valendo.
+2. Ignorar: balão some em 60 s, sem choro nem punição, e lembra
+   mudo a cada 30 min. Dois pedidos seguidos não soam a menos de
+   10 min um do outro. Das 22h às 6h o balão vem sem som; dormindo
+   não pede; fora da Home não acende a tela, aparece na volta.
+3. Urgência: menor valor manda; empate dodói > fome > sono >
+   sujeira > carinho > tédio; o pedido atual só troca por outro
+   10 pontos abaixo. Não pede comida com refeição fechada, banho
+   já pago, nem bola cansado (energia < 20) ou depois das 10
+   jogadas. Doente com saúde alta pede remédio; saúde abaixo de 60
+   sem doença também pede, e a cena mostra TUDO BEM! aceitando a
+   colher.
+4. Chuva e noite: balão e carinha legíveis. No frio/calor, pedindo
+   carinho ele não chega perto (bafo/língua no lugar). Precisando
+   de cuidado, carinha abatida sem choro na Home e na tela apagada;
+   bronca continua chorando como antes.
+5. Configs > Sons desligado cala os pedidos também. Reiniciar pode
+   soar um pedido uma vez de novo (tempos em RAM, save intacto).

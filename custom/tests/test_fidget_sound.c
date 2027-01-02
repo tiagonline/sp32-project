@@ -21,7 +21,8 @@ static int16_t buf_b[BUF_MAX];
 
 static const char *const k_names[JQ_SND_COUNT] = {
     "TEC", "ZIP", "POP", "BOUNCE", "CLICK", "BUZZ", "NOTE", "WIN",
-    "NHAC", "TOQUE", "AU", "HUMHUM", "BOCEJO"
+    "NHAC", "TOQUE", "AU", "HUMHUM", "BOCEJO",
+    "P_FOME", "P_SUJO", "P_CARIN", "P_DODOI", "P_TEDIO"
 };
 
 static int peak_of(const int16_t *s, int n)

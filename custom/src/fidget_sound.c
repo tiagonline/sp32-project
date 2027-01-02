@@ -35,6 +35,11 @@ static const jq_snd_params_t k_params[JQ_SND_COUNT] = {
     /* AU     */ { 260, 0.75f, 4.00f, 20.0f,  400.0f, 2500.0f },
     /* HUMHUM */ { 280, 0.55f, 8.00f, 30.0f,  200.0f, 1200.0f },
     /* BOCEJO */ { 300, 0.50f, 30.0f, 60.0f,  300.0f, 1500.0f },
+    /* P_FOME */ { 280, 0.70f,  5.0f, 20.0f,  200.0f, 1200.0f },
+    /* P_SUJO */ { 255, 0.55f,  2.0f,  8.0f,  900.0f, 5500.0f },
+    /* P_CARIN*/ { 280, 0.62f,  5.0f, 30.0f,  600.0f, 3000.0f },
+    /* P_DODOI*/ { 300, 0.62f,  6.0f, 30.0f,  300.0f, 1500.0f },
+    /* P_TEDIO*/ { 260, 0.62f,  4.0f, 20.0f,  600.0f, 3000.0f },
 };
 
 int jq_fidget_sound_duration_ms(jq_fidget_sound_t snd)
@@ -118,6 +123,37 @@ static float pop_voice(float t_ms, float f0_hz, float f1_hz, float dur_ms,
     env = attack_ramp(t_ms, 0.8f) * decay(t_ms, dur_ms * 0.36f);
     *phase += JQ_TWO_PI * f_hz / sample_rate;
     return sinf(*phase) * env;
+}
+
+/* Sons dos pedidos: notas em sequencia (mockup_pedidos.md).
+ * Freq 0 = pausa; f0 != f1 = escorrega de uma pra outra. */
+typedef struct { float f0, f1; int ms; } jq_nota_t;
+static const jq_nota_t k_pedido[5][7] = {
+    { {220,175,120}, {0,0,40}, {205,160,120} },
+    { {1200,1200,30}, {0,0,45}, {1200,1200,30}, {0,0,45},
+      {1200,1200,30}, {0,0,45}, {1200,1200,30} },
+    { {659,659,110}, {784,784,170} },
+    { {440,440,130}, {0,0,20}, {349,349,150} },
+    { {392,392,70}, {523,523,70}, {0,0,30}, {784,784,90} },
+};
+
+static float pedido_voice(const jq_nota_t *n, float t_ms, float sr,
+                          float *phase)
+{
+    for (int i = 0; i < 7 && n[i].ms > 0; i++) {
+        float d = (float)n[i].ms;
+        if (t_ms < d) {
+            float env, f;
+            if (n[i].f0 <= 0.0f) return 0.0f;
+            f = n[i].f0 + (n[i].f1 - n[i].f0) * t_ms / d;
+            *phase += JQ_TWO_PI * safe_freq(f, sr) / sr;
+            env = snd_clampf(t_ms / 6.0f, 0.0f, 1.0f)
+                * snd_clampf((d - t_ms) / 12.0f, 0.0f, 1.0f);
+            return (0.85f * sinf(*phase) + 0.15f * sinf(2.0f * *phase)) * env;
+        }
+        t_ms -= d;
+    }
+    return 0.0f;
 }
 
 int jq_fidget_sound_render(jq_fidget_sound_t snd, float strength,
@@ -284,6 +320,14 @@ int jq_fidget_sound_render(jq_fidget_sound_t snd, float strength,
                  + 0.22f * band) * sinf(JQ_PI * u);
             break;
         }
+        case JQ_SND_PED_FOME:
+        case JQ_SND_PED_SUJEIRA:
+        case JQ_SND_PED_CARINHO:
+        case JQ_SND_PED_DODOI:
+        case JQ_SND_PED_TEDIO:
+            v = pedido_voice(k_pedido[snd - JQ_SND_PED_FOME], t_ms, sr,
+                             &phase);
+            break;
         default:
             v = 0.0f;
             break;

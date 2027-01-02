@@ -1486,3 +1486,36 @@ sessão em RAM (reiniciar zera contador e jogada); roteiro em
 - Dois sons seguidos entram na fila (`jq_sndq.h`), então a vitória do
   Estudar não se perde.
 - Fidgets só soam e vibram quando estão na tela.
+
+## Ele pedindo as coisas (02/01/2027)
+
+- Na Home, necessidade abaixo de 60 vira balãozinho de pensamento
+  com a mesma bolinha do Cuidar (cor e ícone): fome, sono, sujeira,
+  carinho, dodói e tédio (bola). Um pedido por vez; vence o menor
+  valor, empate na ordem dodói, fome, sono, sujeira, carinho, tédio,
+  e o atual só perde a vez pra outro 10 pontos abaixo.
+- Não pede o que a cena recusaria (refeição fechada, banho já pago,
+  brincar cansado ou depois das 10 jogadas). Carinho e tédio dividem
+  o `affection`: 30–59 traz a bola, abaixo de 30 pede coração; depois
+  do carinho atendido, a bola espera 10 min. Doença com saúde alta
+  conta como 59. Estudar não gera pedido.
+- Balão fica 60 s, some quieto e lembra mudo a cada 30 min. Som
+  baixinho uma vez ao nascer (mínimo 10 min entre sons), sem som das
+  22h às 6h, dormindo não pede e fora da Home não acende a tela.
+  Tocar no balão abre a cena certa; carinho é ali mesmo (+12). Com
+  pedido na tela, o balão ocupa o lugar da Lua (toque dela some
+  junto). Precisando de cuidado, carinha abatida sem choro na Home e
+  na tela apagada; bronca continua com a reação de sempre.
+- Sons novos por código (`JQ_SND_PED_*`, sono reusa o bocejo), metade
+  da amplitude dos sons do Cuidar, respeitando Configs > Sons.
+  Lógica pura em `include/jq_pedidos.h`; save não muda (RAM).
+- 21/21 suítes verdes (`gcc -std=c11 -Wall -Wextra -Werror`, nova
+  `tests/test_pedidos.c` com 50 checks), `install_v3.sh` idempotente,
+  build do simulador OK. Screenshots reais redondos 466×466:
+  `sim-pedidos-{fome,sono,sujeira,carinho,dodoi,tedio,chuva,noite,sem}-redonda.png`
+  (`JQ_SIM_PAGE=home`, `JQ_SIM_PEDIDOS=<pedido>`; chuva/noite com
+  `JQ_SIM_ENV`/`JQ_SIM_TIME`). Limites: ouvir os sons, custo por
+  frame e toque no balão com dedo real só provam na placa; reiniciar
+  pode soar um pedido uma vez de novo. Roteiro em
+  `../docs/roteiro-de-teste.md`; mockup em
+  `../docs/mockups/pedidos/mockup_pedidos.md`.

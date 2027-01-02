@@ -57,6 +57,11 @@ typedef enum {
     JQ_SND_AU,       /* Cuidar: latido alegre "au au", ~260ms */
     JQ_SND_HUMHUM,   /* Cuidar: recusa gentil, duas notas graves, ~280ms */
     JQ_SND_BOCEJO,   /* Cuidar: bocejo, ~300ms */
+    JQ_SND_PED_FOME,    /* pedidos na Home: ronco da barriga, ~280ms */
+    JQ_SND_PED_SUJEIRA, /* quatro tiques de coceira, ~255ms */
+    JQ_SND_PED_CARINHO, /* Mi5-Sol5, ~280ms */
+    JQ_SND_PED_DODOI,   /* La4-Fa4, ~300ms */
+    JQ_SND_PED_TEDIO,   /* Sol4-Do5-Sol5, ~260ms */
     JQ_SND_COUNT
 } jq_fidget_sound_t;
 
