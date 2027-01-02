@@ -53,6 +53,10 @@ typedef enum {
     JQ_SND_NOTE,     /* corda dedilhada na freq dada, ~900ms */
     JQ_SND_WIN,      /* labirinto: dois pops suaves ascendentes, ~140ms */
     JQ_SND_NHAC,     /* bocada do Comer: dois nhacs macios, ~260ms */
+    JQ_SND_TOQUE,    /* Cuidar: toque macio num botao, ~50ms */
+    JQ_SND_AU,       /* Cuidar: latido alegre "au au", ~260ms */
+    JQ_SND_HUMHUM,   /* Cuidar: recusa gentil, duas notas graves, ~280ms */
+    JQ_SND_BOCEJO,   /* Cuidar: bocejo, ~300ms */
     JQ_SND_COUNT
 } jq_fidget_sound_t;
 

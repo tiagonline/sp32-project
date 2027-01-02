@@ -31,6 +31,10 @@ static const jq_snd_params_t k_params[JQ_SND_COUNT] = {
     /* NOTE   */ { 900, 0.80f, 1.20f, 90.0f, 1500.0f, 6500.0f },
     /* WIN    */ { 140, 0.72f, 0.80f, 14.0f, 1000.0f, 6000.0f },
     /* NHAC   */ { 260, 0.78f, 1.50f, 22.0f,  300.0f, 2400.0f },
+    /* TOQUE  */ {  50, 0.62f, 3.00f, 14.0f,  600.0f, 3000.0f },
+    /* AU     */ { 260, 0.75f, 4.00f, 20.0f,  400.0f, 2500.0f },
+    /* HUMHUM */ { 280, 0.55f, 8.00f, 30.0f,  200.0f, 1200.0f },
+    /* BOCEJO */ { 300, 0.50f, 30.0f, 60.0f,  300.0f, 1500.0f },
 };
 
 int jq_fidget_sound_duration_ms(jq_fidget_sound_t snd)
@@ -241,6 +245,43 @@ int jq_fidget_sound_render(jq_fidget_sound_t snd, float strength,
                 v += 0.80f * band * decay(t2, 30.0f)
                    + 0.50f * sinf(JQ_TWO_PI * safe_freq(160.0f, sr)
                                   * t2 / 1000.0f) * decay(t2, 24.0f);
+            break;
+        }
+        case JQ_SND_TOQUE:
+            /* Gota macia: seno subindo, audivel sem ser seco. */
+            v = pop_voice(t_ms, 620.0f, 900.0f, 50.0f, sr, &phase)
+              + 0.12f * band * decay(t_ms, 1.5f);
+            break;
+        case JQ_SND_AU: {
+            /* Dois latidos curtos: pitch sobe e cai, com harmonicos. */
+            float t2 = t_ms < 130.0f ? t_ms : t_ms - 130.0f;
+            if (t2 < 110.0f) {
+                float u = t2 / 110.0f;
+                float f = 380.0f + 260.0f * sinf(JQ_PI * u) - 80.0f * u;
+                phase += JQ_TWO_PI * f / sr;
+                v = (0.60f * sinf(phase) + 0.28f * sinf(2.0f * phase)
+                     + 0.14f * sinf(3.0f * phase) + 0.12f * band)
+                  * sinf(JQ_PI * u);
+            }
+            break;
+        }
+        case JQ_SND_HUMHUM: {
+            /* "Hum-hum" de nao: duas notas graves, a segunda abaixo. */
+            float t2 = t_ms < 140.0f ? t_ms : t_ms - 140.0f;
+            if (t2 < 120.0f) {
+                phase += JQ_TWO_PI * (t_ms < 140.0f ? 300.0f : 235.0f) / sr;
+                v = (0.80f * sinf(phase) + 0.20f * sinf(2.0f * phase))
+                  * sinf(JQ_PI * t2 / 120.0f);
+            }
+            break;
+        }
+        case JQ_SND_BOCEJO: {
+            /* "Uaaah": sobe rapido e desce devagar, com um sopro. */
+            float u = t_ms / 300.0f;
+            float f = u < 0.3f ? 300.0f + 600.0f * u : 480.0f - 340.0f * (u - 0.3f);
+            phase += JQ_TWO_PI * f / sr;
+            v = (0.65f * sinf(phase) + 0.18f * sinf(2.0f * phase)
+                 + 0.22f * band) * sinf(JQ_PI * u);
             break;
         }
         default:

@@ -74,9 +74,10 @@ static inline float ui_icon(jq_icon_t k, float x, float y) {
         d = ui_circle(x, y, 8.5f);
         d = ui_max(d, -(fabsf(ui_circle(x + 9, y, 8)) - 0.8f));
         return ui_max(d, -(fabsf(ui_circle(x - 9, y, 8)) - 0.8f));
-    case JQI_LIVRO:
-        d = ui_box(x + 4.6f, y, 4.2f, 6.5f, 1.2f);
-        return ui_min(d, ui_box(x - 4.6f, y, 4.2f, 6.5f, 1.2f));
+    case JQI_LIVRO: /* lapis: le melhor que o livro (parecia "pausa") */
+        d = ui_seg(x, y, -2.5f, 2.5f, 5.0f, -5.0f, 3.0f);
+        d = ui_min(d, ui_seg(x, y, -7.0f, 7.0f, -4.5f, 4.5f, 0.9f));
+        return ui_min(d, ui_seg(x, y, -6.0f, 6.0f, -3.6f, 3.6f, 1.6f));
     case JQI_CRUZ:
         return ui_min(ui_box(x, y, 2.8f, 8, 1.2f), ui_box(x, y, 8, 2.8f, 1.2f));
     case JQI_LUA:

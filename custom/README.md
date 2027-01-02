@@ -1472,3 +1472,17 @@ peteleco e segurar a corda com dedo real a 12,5 fps,
 som/vibração e custo por frame só provam na placa pareada;
 sessão em RAM (reiniciar zera contador e jogada); roteiro em
 `../docs/roteiro-de-teste.md`.
+
+## Menu Cuidar: visual e som (01/01/2027)
+
+- Dormindo, só o Dormir fica aceso e vira `ACORDAR`; tocar nos outros
+  faz um "hum-hum" baixo.
+- Nomes maiores, em pílula escura; os de baixo puxados para o centro.
+- Ícone do Estudar é um lápis. Carente, faz carinha de dodói sem choro
+  (só no Cuidar).
+- Sons novos: toque nos botões, "au au" no carinho, "hum-hum" e bocejo.
+  No cuidado, o clique e o buzz dos fidgets viram sons macios.
+- Configs > `Sons` cala também o Cuidar.
+- Dois sons seguidos entram na fila (`jq_sndq.h`), então a vitória do
+  Estudar não se perde.
+- Fidgets só soam e vibram quando estão na tela.

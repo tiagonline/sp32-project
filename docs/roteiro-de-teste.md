@@ -219,3 +219,29 @@ Só prova na placa pareada; no simulador o gesto é com o mouse.
    jogada só troca o cenário depois que ela termina. À noite
    ele brinca acordado no pomar; no frio sai fumacinha e no
    calor ele espera de língua de fora.
+
+## Menu Cuidar: anéis, nomes e sons (01/01/2027)
+
+Só prova na placa pareada; no simulador o gesto é com o mouse.
+
+1. Cuidar: 6 bolinhas em volta dele com nome em pílula escura
+   legível (os de baixo puxados pro centro, sem corte da borda)
+   e anel de estado: Comer=saciedade, Banho=higiene,
+   Brincar=carinho, Estudar=saber, Saúde=saúde, Dormir=energia.
+   Anel enche na proporção do valor; vermelho abaixo de 30,
+   amarelo de 30 a 59, verde de 60 pra cima. Ícone do Estudar
+   é um lápis. Toque nas bolinhas de baixo acerta sem esforço.
+2. Dormindo: só o Dormir fica aceso e vira ACORDAR; os outros
+   ficam apagados sem nome e tocar neles faz "hum-hum" baixo
+   sem acordar. ACORDAR acorda normal.
+3. Sons por código, sem arquivo embarcado: toque macio nos
+   botões do Cuidar, "au au" no carinho, "hum-hum" na recusa,
+   bocejo ao abrir o Cuidar cansado (energia < 20). No cuidado,
+   clique e buzz dos fidgets viram sons macios. Dois sons
+   seguidos entram na fila (acerto + vitória do Estudar tocam
+   os dois). Configs > Sons desligado cala o Cuidar também.
+4. Fidgets só soam e vibram com um deles na tela: deixar
+   Newton/bolinha rodando e sair pra Home/Cuidar não pode
+   vazar som nem vibração em segundo plano.
+5. Carente no Cuidar: carinha de dodói sem choro; fora do
+   Cuidar, o choro continua como era.

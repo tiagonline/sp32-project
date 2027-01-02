@@ -207,6 +207,7 @@
 #include "weather.h"
 #include "fidget.h"
 #include "fidget_sound.h"
+#include "jq_sndq.h"
 #include "jq_calendar.h"
 #include "jq_face.h"
 #include "jq_games.h"
@@ -337,6 +338,8 @@ static int s_cfg_scroll;
 static int s_cfg_sleep_s = 30, s_cfg_sleep_charged = 1;
 static int s_cfg_brightness = 75, s_cfg_volume = 60, s_cfg_speaker = 1;
 static int s_cfg_wifi_on, s_cfg_haptics = 1, s_cfg_sons = 1;
+static int s_snd_queue; /* 1 = som de cuidado: pode entrar na fila */
+static void care_play_sound(jq_fidget_sound_t snd);
 static int s_cfg_ble_on;
 static muse_wifi_status_t s_cfg_wifi;
 static muse_ble_status_t s_cfg_ble;
@@ -934,6 +937,9 @@ static void frame_prep(void) {
 static void goto_page(int page) {
     if (page == PAGE_AOD && s_page != PAGE_AOD) s_aod_start = s_t;
     if (s_page == PAGE_AOD && page != PAGE_AOD) s_home_fade_start = s_t;
+    if (page == PAGE_CUIDAR && (s_page == PAGE_HOME || s_page == PAGE_NAVEGACAO)
+        && !s_jq.sleeping && jq_dormir_too_tired(s_jq.needs.energy))
+        care_play_sound(JQ_SND_BOCEJO); /* abre o menu bocejando */
     s_page = page;
     jq_goto(&s_jq, page == PAGE_HOME ? JQ_SCREEN_HOME
                  : page == PAGE_ESCUTA ? JQ_SCREEN_LISTEN
@@ -1154,9 +1160,16 @@ static void care_scene_open(int i) {
 /* Aplica o resultado de um toque/esfregada na cena: recompensa uma
  * vez (evento + save), acordar e/ou voltar pra Cuidar. */
 static void care_play_sound(jq_fidget_sound_t snd) {
-    static int16_t buf[4160]; /* 260 ms a 16 kHz: cabe nhac e pop */
-    int n = jq_fidget_sound_render(snd, 0.85f, 0.0f, 16000, buf, 4160);
-    if (n > 0) juquinha_fidget_sound_pcm(buf, n, 16000);
+    static int16_t buf[4800]; /* 300 ms a 16 kHz: o maior e o bocejo */
+    if (!s_cfg_sons) return; /* Configs > Sons cala o Cuidar tambem */
+    /* no cuidado, o clique seco e o zumbido dos fidgets viram sons macios */
+    if (snd == JQ_SND_CLICK) snd = JQ_SND_TOQUE;
+    if (snd == JQ_SND_BUZZ) snd = JQ_SND_HUMHUM;
+    int n = jq_fidget_sound_render(snd, 0.85f, 0.0f, 16000, buf, 4800);
+    if (n <= 0) return;
+    s_snd_queue = 1; /* ex.: pop do acerto + vitoria: os dois tocam */
+    juquinha_fidget_sound_pcm(buf, n, 16000);
+    s_snd_queue = 0;
 }
 static void saude_apply(int act, int drain_pts) {
     if (act & JQ_SAUDE_ACT_DRAIN) {
@@ -1943,25 +1956,31 @@ void juquinha_ui_swipe(int dir) {
 extern int muse_voice_play_sound(const int16_t *pcm, size_t frames,
                                  void (*done)(void *, bool, int), void *ctx)
     __attribute__((weak));
-static volatile bool s_snd_busy;
+static volatile bool s_snd_busy[2];
 static void snd_done(void *ctx, bool played, int left) {
-    (void)ctx; (void)played; (void)left;
-    s_snd_busy = false;
+    (void)played; (void)left;
+    s_snd_busy[(intptr_t)ctx & 1] = false;
 }
 #endif
 __attribute__((weak)) void juquinha_fidget_sound_pcm(const int16_t *pcm,
                                                      int frames,
                                                      int sample_rate) {
 #ifdef ESP_PLATFORM
-    static int16_t play[4800]; /* 300 ms: o buffer fica vivo ate o done() */
+    static int16_t play[2][4800]; /* 300 ms: vivos ate o done() */
     (void)sample_rate;         /* ja vem em 16 kHz */
-    if (!muse_voice_play_sound || s_snd_busy || frames <= 0) return;
+    if (!muse_voice_play_sound || frames <= 0) return;
+    int k = jq_sndq_pick(s_snd_busy[0], s_snd_busy[1], s_snd_queue);
+    if (k < 0) return;
     if (frames > 4800) frames = 4800;
-    memcpy(play, pcm, (size_t)frames * sizeof play[0]);
-    s_snd_busy = true;
-    if (!muse_voice_play_sound(play, (size_t)frames, snd_done, NULL)) s_snd_busy = false;
+    memcpy(play[k], pcm, (size_t)frames * sizeof play[k][0]);
+    s_snd_busy[k] = true;
+    if (!muse_voice_play_sound(play[k], (size_t)frames, snd_done,
+                               (void *)(intptr_t)k))
+        s_snd_busy[k] = false;
 #else
-    (void)pcm; (void)frames; (void)sample_rate;
+    (void)pcm; (void)sample_rate;
+    if (getenv("JQ_SIM_SOUND_LOG"))
+        fprintf(stderr, "SOM %d frames fila=%d\n", frames, s_snd_queue);
 #endif
 }
 
@@ -2408,7 +2427,11 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
             int dx = lx - CARE[i].x, dy = ly - CARE[i].y;
             if (dx * dx + dy * dy < 22 * 22) {
                 /* dormindo, so o botao DORMIR (acordar) responde */
-                if (s_jq.sleeping && CARE[i].ev != JQ_EV_SLEEP) return;
+                if (s_jq.sleeping && CARE[i].ev != JQ_EV_SLEEP) {
+                    care_play_sound(JQ_SND_HUMHUM); /* shh, dormindo */
+                    return;
+                }
+                care_play_sound(JQ_SND_TOQUE);
                 if (CARE[i].ev == JQ_EV_PLAY) {
                     /* energia < 20 abre deitado (recusa sem punicao,
                      * como o Estudar); jogada no meio retoma */
@@ -2431,7 +2454,10 @@ void juquinha_ui_touch(int phase, int sx, int sy) {
             }
         }
         if (in_circle(lx, ly, 116, 212, 16)) { goto_page(PAGE_HOME); return; }
-        if (in_circle(lx, ly, 116, 122, 52) && !s_jq.sleeping) jq_event(&s_jq, JQ_EV_PET, 0);
+        if (in_circle(lx, ly, 116, 122, 52) && !s_jq.sleeping) {
+            jq_event(&s_jq, JQ_EV_PET, 0);
+            care_play_sound(JQ_SND_AU);
+        }
         return;
     }
     if (s_page == PAGE_ESTUDAR) {
@@ -2552,6 +2578,11 @@ static void face_update(uint32_t dt_ms) {
         static const float OPEN[4] = { 0.0f, 0.4f, 1.0f, 0.6f };
         to.mouth = OPEN[s_dog - D_FALA0];
         s_face.mouth = to.mouth; /* boca acompanha a fala sem atraso */
+    }
+    /* Cuidar: carente vira carinha de dodoi, sem choro */
+    if (s_page == PAGE_CUIDAR && s_dog == D_CHORO) {
+        to = jq_face_target(JQF_NEUTRO);
+        to.open = 0.55f; to.brow = 0.5f; to.curve = -0.2f; to.blush = 0.4f;
     }
     static int ready;
     if (!ready) { s_face = to; ready = 1; }
@@ -2996,6 +3027,9 @@ void muse_pixel_render(const muse_pose_t *p) {
        * Saida via hook fraco: placa liga no muse_audio_write,
        * simulador pode gravar/tocar; sem hook, sintese pronta. */
         int ev = jq_fidgets_drain_events(&s_fg);
+        /* os fidgets seguem simulando em segundo plano (Newton, bolinha):
+         * som e vibracao so quando um deles esta na tela */
+        if (s_page < PAGE_BOLHA || s_page > PAGE_DINO || s_page == PAGE_MENU) ev = 0;
         static uint32_t last_buzz;
         int buzz = jq_haptic_ms(ev);
         if (buzz && fg_now_ms() - last_buzz > (uint32_t)buzz + 25) {
@@ -7546,7 +7580,7 @@ static uint16_t ui_rrect(uint16_t px, float fx, float fy, float x0, float y0,
 static uint16_t ui_configs_pixel(int hx, int hy) {
     static const char *const LB[JQ_CFG_COUNT] = {
         "Tempo tela", "Dormir no cabo", "Brilho", "Volume",
-        "Alto-falante", "Wi-Fi", "Vibracao geral", "Sons fidgets",
+        "Alto-falante", "Wi-Fi", "Vibracao geral", "Sons",
         "Parear celular", "Bateria", "Sobre" };
     static const jq_icon_t IC[JQ_CFG_COUNT] = {
         JQI_RELOGIO, JQI_LUA, JQI_SOL, JQI_ALTOFALANTE, JQI_ALTOFALANTE,
@@ -7726,7 +7760,8 @@ static uint16_t ui_care(uint16_t px, int hx, int hy) {
     float fx = hx * 0.5f, fy = hy * 0.5f;
     for (int i = 0; i < 6; i++) {
         float x = fx - CARE[i].x, y = fy - CARE[i].y;
-        if (x < -27 || x > 27 || y < -27 || y > 32) continue;
+        if (x < -37 || x > 37 || y < -27 || y > 34) continue;
+        uint16_t antes = px;
         float s = s_fr.pop[i];
         float yy = y - s_fr.float_y[i];
         float anel = fabsf(ui_circle(x, yy, 19.5f * s)) - 1.7f;
@@ -7740,7 +7775,19 @@ static uint16_t ui_care(uint16_t px, int hx, int hy) {
             px = ui_mix(px, cor, ui_cov(anel));
         }
         px = ui_button(px, fx, fy, CARE[i].x, CARE[i].y, 16.5f, COR[i], IC[i], i);
-        px = ui_text(px, CARE[i].label, CARE[i].x, CARE[i].y + 22, 2, hx, hy);
+        /* dormindo: so a lua responde, o resto fica apagado */
+        if (s_jq.sleeping && i != 5) px = ui_mix(antes, px, 0.3f);
+        const char *nome = s_jq.sleeping && i == 5 ? "ACORDAR" : CARE[i].label;
+        if (!s_jq.sleeping || i == 5) { /* nome em pilula escura */
+            float meia = (float)strlen(nome) * 3.0f + 2.0f;
+            /* os dois de baixo puxam pro meio: a borda redonda cortava */
+            int nx = CARE[i].x + (CARE[i].y > 150
+                                  ? (CARE[i].x < 116 ? 12 : -12) : 0);
+            px = ui_rrect(px, fx, fy, nx - meia, CARE[i].y + 19.5f,
+                          nx + meia, CARE[i].y + 31.0f, 5.5f,
+                          rgb565(52, 44, 58));
+            px = ui_text(px, nome, nx, CARE[i].y + 22, 3, hx, hy);
+        }
     }
     return px;
 }
